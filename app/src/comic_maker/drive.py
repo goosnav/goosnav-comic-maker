@@ -87,10 +87,22 @@ class Drive:
         return found
 
     def status(self):
-        return {'connected': self.config.is_file(), 'busy': self.lock.locked()}
+        profile = self.profile()
+        connected = bool(profile.get('client_id') and profile.get('token'))
+        return {'connected': connected, 'busy': self.lock.locked()}
+
+    def profile(self):
+        profile = configparser.ConfigParser(interpolation=None)
+        try:
+            profile.read(self.config)
+        except configparser.Error:
+            return {}
+        return dict(profile['comic-maker']) if profile.get('comic-maker', 'type', fallback='') == 'drive' else {}
 
     def run(self, *args, config=None, timeout=120, log=lambda message: None):
         # This profile belongs to Comic Maker. Do not accept settings from other rclone remotes.
+        if args[0] != 'config' and not self.status()['connected']:
+            raise ValueError('Connect the dedicated Google Drive client before uploading.')
         env = {key: value for key, value in os.environ.items() if not key.startswith('RCLONE_')}
         try:
             result = subprocess.run([self.binary(), '--config', str(config or self.config), '--ask-password=false',
@@ -112,7 +124,7 @@ class Drive:
             detail = result.stderr.lower()
             codes = set(re.findall(r'(?:error |status(?: code)?[ =:]+)([45]\d\d)\b', detail))
             if (codes & {'429', '500', '502', '503', '504'} or re.search(
-                r'ratelimitexceeded|rate limit|backenderror|connection reset|connection refused|\beof\b|'
+                r'rate[_ ]?limit[_ ]?exceeded|rate limit|backenderror|connection reset|connection refused|\beof\b|'
                 r'i/o timeout|tls handshake timeout|temporary failure|deadline exceeded', detail
             )):
                 raise TransferError('Temporary Drive error. Use the same folder link to continue.', retryable=True)
@@ -129,11 +141,27 @@ class Drive:
         try:
             with tempfile.TemporaryDirectory(dir=self.config.parent) as temporary:
                 config = Path(temporary) / 'drive.conf'
-                self.run('config', 'create', 'comic-maker', 'drive', 'scope=drive', 'config_is_local=true',
-                         config=config, timeout=300)
                 profile = configparser.ConfigParser(interpolation=None)
+                values = self.profile()
+                if not values.get('client_id'):
+                    client_file = self.config.with_name('drive-client.json')
+                    try:
+                        client = json.loads(client_file.read_text())['installed']
+                        values = dict(type='drive', scope='drive', client_id=client['client_id'],
+                                      client_secret=client['client_secret'])
+                        if not values['client_id'] or not values['client_secret']:
+                            raise ValueError()
+                    except (OSError, ValueError, KeyError, TypeError):
+                        raise ValueError(f'Save your Google Desktop OAuth client JSON at {client_file}, then connect again.') from None
+                values.pop('token', None)
+                profile['comic-maker'] = values
+                with config.open('x') as output:
+                    profile.write(output)
+                self.run('config', 'update', 'comic-maker', 'config_is_local=true', config=config, timeout=600)
+                profile.clear()
                 profile.read(config)
-                if not profile.get('comic-maker', 'token', fallback=''):
+                if (profile.get('comic-maker', 'client_id', fallback='') != values['client_id']
+                        or not profile.get('comic-maker', 'token', fallback='')):
                     raise ValueError('Google Drive sign-in did not finish. Try connecting again.')
                 atomic_bytes(self.config, config.read_bytes(), private=True)
         finally:
@@ -147,19 +175,20 @@ class Drive:
         remote = 'comic-maker:'
 
         def retry(operation):
-            for attempt in range(4):
+            delays = (2, 4, 8, 16, 32, 64, 64, 64)
+            for attempt in range(len(delays) + 1):
                 try:
                     return operation()
                 except TransferError as exc:
-                    if not exc.retryable or attempt == 3:
+                    if not exc.retryable or attempt == len(delays):
                         raise
-                    delay = 2 ** (attempt + 1)
+                    delay = delays[attempt]
                     log(f'{exc} Retrying in {delay} seconds.')
                     time.sleep(delay)
 
         def listing(path, *options):
             log(f'Listing {path.removeprefix(remote) or "destination"}')
-            return retry(lambda: json.loads(self.run('lsjson', path, *flags, *options, log=log)))
+            return json.loads(self.run('lsjson', path, *flags, *options, log=log))
 
         def existing_files(path):
             return listing(path, '--hash', '--hash-type', 'MD5', '--drive-use-created-date')
@@ -194,8 +223,8 @@ class Drive:
             seen = verified_prefix(name, files, existing_files(path)) if matches else set()
             return bool(matches), seen
 
-        children = listing(remote)
-        states = [folder_state(name, files, children) for name, files in carousels]
+        children = retry(lambda: listing(remote))
+        states = [retry(lambda: folder_state(name, files, children)) for name, files in carousels]
         done = 0
         total = sum(len(files) for _, files in carousels)
         for (name, files), initial_state in zip(carousels, states):

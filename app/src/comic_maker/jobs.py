@@ -182,8 +182,8 @@ class Jobs:
             if not self.drive.lock.acquire(blocking=False):
                 raise ValueError('Wait for the current Drive operation to finish.')
             try:
-                if not self.drive.config.is_file():
-                    raise ValueError('Connect Google Drive first.')
+                if not self.drive.status()['connected']:
+                    raise ValueError('Connect the dedicated Google Drive client before uploading.')
                 carousels = carousel_exports(job)
                 log_path = self.drive_log(job['id'])
                 log_path.parent.mkdir(parents=True, exist_ok=True)

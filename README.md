@@ -43,6 +43,8 @@ The caption filename is the exact name of its containing carousel folder plus `.
 
 Install [rclone](https://rclone.org/install/) for Drive uploads. On macOS with Homebrew, use `brew install rclone`. Paste your Repurpose folder link into **Google Drive folder link** beside the ad settings and connect your Google account once. The link is saved on this computer. After a batch that includes `all-social-carousels` finishes, click **Upload to Drive** on that batch. The account needs permission to add files to that folder.
 
+Use a Google Desktop OAuth client in Production for this installation. On a new Mac, save its downloaded JSON privately as `~/Library/Application Support/GoosnavComicMaker/drive-client.json` and click **Connect Google Drive**. Reconnect keeps the dedicated client. One authorization is needed per account and installation.
+
 Each carousel becomes a direct subfolder of the linked folder. The app sends its matching caption first, if present, then uploads `image-1.png`, `image-2.png`, and the remaining images in order. It waits for each transfer to finish and checks the order by Drive creation time. The upload includes only the completed social carousel folders and their files.
 
 The app retries temporary Drive errors. If an upload stops, use the same link again to continue. The app checks existing files and continues after slides already present in the correct order. Use a different destination if matching carousel folders contain different or out-of-order files. **View upload log** opens the batch log, which is stored in `drive-uploads/` under local app data.

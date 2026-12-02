@@ -564,3 +564,74 @@ def test_manual_boxes_follow_deskew_upgrade_and_stale_previews_cannot_overwrite(
     with pytest.raises(ValueError, match='Reopen'):
         pipeline.save_correction(source, store, 'legacy', boxes)
     assert store.read('corrections.json', {}) == {f'1:{sha}': record}
+
+
+def test_drive_reconnect_preserves_dedicated_client_and_recovers_from_cancel(tmp_path, monkeypatch):
+    import configparser
+    from comic_maker.drive import Drive
+    drive = Drive(tmp_path)
+    original = '[comic-maker]\ntype = drive\nclient_id = example\nclient_secret = fake\nscope = drive\ntoken = old\n'
+    drive.config.write_text(original)
+
+    def cancel(*args, config, timeout):
+        assert args == ('config', 'update', 'comic-maker', 'config_is_local=true')
+        profile = configparser.ConfigParser()
+        profile.read(config)
+        assert profile['comic-maker']['client_id'] == 'example'
+        assert profile['comic-maker']['client_secret'] == 'fake'
+        assert 'token' not in profile['comic-maker']
+        raise ValueError('cancelled')
+
+    monkeypatch.setattr(drive, 'run', cancel)
+    with pytest.raises(ValueError, match='cancelled'):
+        drive.connect()
+    assert drive.config.read_text() == original
+
+    def authorize(*args, config, timeout):
+        with config.open('a') as output:
+            output.write('token = new\n')
+
+    monkeypatch.setattr(drive, 'run', authorize)
+    drive.connect()
+    assert 'client_id = example' in drive.config.read_text()
+    assert 'token = new' in drive.config.read_text()
+
+
+def test_drive_shared_profile_cannot_upload_or_reconnect_to_shared_client(tmp_path, monkeypatch):
+    from comic_maker.drive import Drive
+    drive = Drive(tmp_path)
+    drive.config.write_text('[comic-maker]\ntype = drive\ntoken = old-shared-token\n')
+    monkeypatch.setattr(drive, 'binary', lambda: pytest.fail('Shared client must never run'))
+    assert not drive.status()['connected']
+    with pytest.raises(ValueError, match='dedicated'):
+        drive.run('lsjson', 'comic-maker:')
+    with pytest.raises(ValueError, match='drive-client.json'):
+        drive.connect()
+    assert 'old-shared-token' in drive.config.read_text()
+
+
+def test_drive_quota_pause_resumes_after_minute_and_preserves_slide_order(tmp_path, monkeypatch):
+    import hashlib
+    from comic_maker.drive import Drive, TransferError
+    drive = Drive(tmp_path)
+    slides = [tmp_path/f'image-{i}.png' for i in (1, 2)]
+    for slide in slides:
+        slide.write_bytes(slide.name.encode())
+    writes, delays = [], []
+    monkeypatch.setattr(time, 'sleep', delays.append)
+
+    def run(cmd, *args, **kwargs):
+        if cmd == 'lsjson':
+            if args[0] == 'comic-maker:':
+                if sum(delays) < 60:
+                    raise TransferError('Temporary quota limit', retryable=True)
+                return '[]'
+            return json.dumps([dict(Name=p.name, IsDir=False, Hashes={'md5': hashlib.md5(p.read_bytes()).hexdigest()},
+                                    ModTime=f'2026-12-01T19:00:0{i}Z') for i,p in enumerate(writes)])
+        if cmd == 'copyto':
+            writes.append(Path(args[0]))
+        return ''
+
+    monkeypatch.setattr(drive, 'run', run)
+    assert drive.upload(('example',''), [('comic',slides)], lambda *_: None, lambda *_: None) == 2
+    assert writes == slides and sum(delays) >= 60
