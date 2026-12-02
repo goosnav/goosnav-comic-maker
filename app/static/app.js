@@ -8,15 +8,81 @@ const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'
 async function api(path,body,options={}){const response=await fetch(path,{...options,method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Session':token},body:body===undefined?undefined:JSON.stringify(body)});let value;try{value=await response.json();}catch{throw Error('The app returned an unreadable response.');}if(!response.ok)throw Error(value.error||value.detail||'Request failed');return value;}
 function notice(message){$('notice').textContent=message;$('notice').hidden=!message;}
 function act(fn){return async event=>{try{await fn(event);}catch(error){notice(error.message);}};}
-function settings(){return {...state.settings,recursive:$('recursive').checked,lines_file:$('lines').value.trim(),ad_enabled:$('ad-on').checked,ad_folder:$('ad-folder').value.trim(),export_mode:$('export-mode').value,single_output:$('single-output').value};}
-function fill(values){state.settings={...values};$('recursive').checked=values.recursive;$('lines').value=values.lines_file||'';$('ad-on').checked=!!values.ad_enabled;$('ad-folder').value=values.ad_folder||'';$('export-mode').value=values.export_mode||'full';$('single-output').value=values.single_output||'all-full-size-pages';exportControls();for(const [id,key] of Object.entries({'ink-strength':'ink_strength','cleanup':'cleanup','master-scale':'master_scale','panel-grid':'panel_grid_width','summary-grid':'summary_grid_width','pattern':'pattern'}))$(id).value=values[key]??'';updateValues();}
-function exportControls(){const single=$('export-mode').value==='single',social=!single||['all-social','all-social-carousels'].includes($('single-output').value);$('single-output').hidden=!single;$('single-output-label').hidden=!single;$('caption-options').hidden=!social;$('ad-options').hidden=!social;}
+function settings(){return {...state.settings,...extraSettings(),recursive:$('recursive').checked,lines_file:$('lines').value.trim(),ad_enabled:$('ad-on').checked,ad_folder:$('ad-folder').value.trim(),export_mode:$('export-mode').value,single_output:$('single-output').value};}
+function fill(values){state.settings={...values};fillExtraSlides(values);$('recursive').checked=values.recursive;$('lines').value=values.lines_file||'';$('ad-on').checked=!!values.ad_enabled;$('ad-folder').value=values.ad_folder||'';$('export-mode').value=values.export_mode||'full';$('single-output').value=values.single_output||'all-full-size-pages';exportControls();for(const [id,key] of Object.entries({'ink-strength':'ink_strength','cleanup':'cleanup','master-scale':'master_scale','panel-grid':'panel_grid_width','summary-grid':'summary_grid_width','pattern':'pattern'}))$(id).value=values[key]??'';updateValues();}
+function exportControls(){const single=$('export-mode').value==='single',social=!single||['all-social','all-social-carousels'].includes($('single-output').value);$('single-output').hidden=!single;$('single-output-label').hidden=!single;$('caption-options').hidden=!social;$('ad-options').hidden=!social;$('extra-options').hidden=!social;}
 for(const id of ['export-mode','single-output'])$(id).onchange=act(async()=>{exportControls();const {export_mode,single_output}=settings();state.settings=await api('/api/settings',{export_mode,single_output});});
 function updateValues(){$('ink-value').textContent=$('ink-strength').value;$('cleanup-value').textContent=$('cleanup').value;}
 function controls(){const n=state.selected.size;$('source-count').textContent=state.sources.length?`${n} of ${state.sources.length} comics selected`:'No comics selected';$('process').disabled=!n;$('process').textContent=n?`Process ${n} comic${n===1?'':'s'}`:'Process comics';}
 function renderSources(){$('sources').innerHTML=state.sources.length?state.sources.map(s=>`<div class="source-row"><input type="checkbox" id="select-${s.id}" data-select="${s.id}" ${state.selected.has(s.id)?'checked':''}><label for="select-${s.id}" title="${esc(s.path)}">${esc(s.name)}</label><button data-edit="${s.id}">Edit panels</button></div>`).join(''):'<p class="empty">Choose your scans to begin.</p>';controls();}
 async function scan(){state.paths=$('paths').value.split('\n').map(v=>v.trim()).filter(Boolean);notice('Reading files…');const value=await api('/api/scan',{paths:state.paths,settings:settings(),destination:$('output').value,manual:state.outputManual});state.sources=value.sources;if(!state.outputManual&&value.default_output)$('output').value=value.default_output;state.selected=new Set(value.sources.map(s=>s.id));renderSources();notice(value.warnings.join(' · ')||(!value.sources.length?'No matching images found.':''));return value;}
 async function choose(kind){const value=await api('/api/dialog',{kind});if(!value.paths.length)return;if(kind==='output'){$('output').value=value.paths[0];state.outputManual=true;return;}$('paths').value=[...new Set([...state.paths,...value.paths])].join('\n');await scan();}
+let extraFiles = [];
+function extraSettings(){
+  return {extra_slide_mode:$('extra-mode').value, extra_slide_files:[...extraFiles],
+    extra_slide_folder:$('extra-folder').value.trim(), extra_slide_count:Number($('extra-count').value)};
+}
+function fillExtraSlides(values){
+  extraFiles = [...(values.extra_slide_files || [])];
+  $('extra-mode').value = values.extra_slide_mode || 'off';
+  $('extra-folder').value = values.extra_slide_folder || '';
+  $('extra-count').value = values.extra_slide_count || 1;
+  renderExtraSlides();
+}
+function renderExtraSlides(){
+  const mode = $('extra-mode').value;
+  for(const id of ['extra-folder','choose-extra-folder','extra-count-label','extra-count'])
+    $(id).hidden = mode !== 'folder';
+  $('add-extra-files').hidden = mode !== 'files';
+  $('add-extra-files').disabled = extraFiles.length >= 5;
+  $('add-extra-files').textContent = `Add images (${extraFiles.length}/5)`;
+  $('extra-files').hidden = mode !== 'files' || !extraFiles.length;
+  $('extra-files').replaceChildren(...extraFiles.map((path, index)=>{
+    const item = document.createElement('li');
+    const name = path.split(/[\\/]/).pop();
+    item.textContent = name;
+    item.title = path;
+    for(const [action,label] of [['up','Move earlier'],['remove','Remove']]){
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.setAttribute('aria-label', label + ' ' + name);
+      button.dataset.action = action;
+      button.dataset.index = index;
+      button.disabled = action === 'up' && index === 0;
+      item.append(button);
+    }
+    return item;
+  }));
+}
+let extraSave = Promise.resolve();
+function saveExtraSlides(){
+  renderExtraSlides();
+  const values = extraSettings();
+  extraSave = extraSave.catch(()=>{}).then(()=>api('/api/settings',values));
+  return extraSave;
+}
+for(const id of ['extra-mode','extra-folder','extra-count']) $(id).onchange = act(saveExtraSlides);
+$('choose-extra-folder').onclick = act(async()=>{
+  const {paths} = await api('/api/dialog',{kind:'output'});
+  if(paths.length){ $('extra-folder').value = paths[0]; await saveExtraSlides(); }
+});
+$('add-extra-files').onclick = act(async()=>{
+  const {paths} = await api('/api/dialog',{kind:'files'});
+  if(!paths.length) return;
+  const selection = [...new Set([...extraFiles,...paths])];
+  if(selection.length > 5) throw Error('Choose up to five extra images in total.');
+  extraFiles = selection;
+  notice('');
+  await saveExtraSlides();
+});
+$('extra-files').onclick = act(async event=>{
+  const button = event.target.closest('button');
+  if(!button) return;
+  const index = Number(button.dataset.index);
+  if(button.dataset.action === 'remove') extraFiles.splice(index,1);
+  else if(index > 0) [extraFiles[index-1],extraFiles[index]] = [extraFiles[index],extraFiles[index-1]];
+  await saveExtraSlides();
+});
 const saveExtras=act(async()=>{const {lines_file,ad_enabled,ad_folder}=settings();state.settings=await api('/api/settings',{lines_file,ad_enabled,ad_folder});});
 $('choose-lines').onclick=act(async()=>{const value=await api('/api/dialog',{kind:'files'});if(!value.paths.length)return;$('lines').value=value.paths[0];await saveExtras();});
 $('choose-ad').onclick=act(async()=>{const value=await api('/api/dialog',{kind:'folder'});if(!value.paths.length)return;$('ad-folder').value=value.paths[0];$('ad-on').checked=true;await saveExtras();});

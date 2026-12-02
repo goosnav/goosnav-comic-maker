@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -55,7 +56,7 @@ def validate_output(export_root, sources):
         raise ValueError('Choose a separate export folder that does not contain your originals')
     return target
 
-COORDINATE_VERSION = 1
+COORDINATE_VERSION = 2
 SCHEMA_VERSION = 2
 SOCIAL_PHASES = ('regular-carousel', 'stylized-carousel')
 PRINT_COLLECTIONS = {
@@ -103,28 +104,54 @@ def print_collection_paths(root, settings=None):
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
-def correction(source, store, sha=None):
+def _rotate_box(box, size, delta):
+    """Enclose the saved rectangle after rotating about the same center as the scan."""
+    w, h = size
+    angle = math.radians(delta)
+    c, s = math.cos(angle), math.sin(angle)
+    points = [(x-w/2, y-h/2) for x in (box['x'], box['x']+box['w'])
+              for y in (box['y'], box['y']+box['h'])]
+    xs = [c*x+s*y+w/2 for x, y in points]
+    ys = [-s*x+c*y+h/2 for x, y in points]
+    left = max(0, min(w-8, math.floor(min(xs))))
+    top = max(0, min(h-8, math.floor(min(ys))))
+    right = min(w, max(left+8, math.ceil(max(xs))))
+    bottom = min(h, max(top+8, math.ceil(max(ys))))
+    return dict(x=left, y=top, w=right-left, h=bottom-top)
+
+def correction(source, store, sha=None, *, angle=None, size=None):
     sha = sha or digest(source)
     records = store.read('corrections.json', {})
     saved = records.get(f'{COORDINATE_VERSION}:{sha}', records.get(source_id(source), {}))
     if saved.get('source_sha256') == sha and saved.get('coordinate_version') == COORDINATE_VERSION:
         return saved
+    # Older corrections have no angle. Recover it from the preview that established
+    # their coordinate system. Leave the original record intact until the user saves.
+    old = records.get(f'1:{sha}', records.get(source_id(source), {}))
+    if old.get('source_sha256') == sha and old.get('coordinate_version') == 1:
+        for path in (store.root/'previews').glob('*/meta.json'):
+            meta = store.read(path.relative_to(store.root), {})
+            if meta.get('source_sha256') != sha or meta.get('coordinate_version') != 1:
+                continue
+            if angle is None:
+                analysis = detection.analyze(imaging.load(source))
+                angle, size = analysis.angle, analysis.image.size
+            if list(size) == meta['size']:
+                delta = angle - meta['angle']
+                boxes = [_rotate_box(box, size, delta) for box in old['boxes']] if delta else old['boxes']
+                return {**old, 'boxes': boxes, 'coordinate_version': COORDINATE_VERSION}
     return {}
 
-def prepare(source, settings, overrides=None):
+def prepare(source, settings):
     loaded = imaging.load(source)
     dpi = imaging.source_dpi(loaded)
     analysis = detection.analyze(loaded)
-    if overrides is not None:
-        analysis.boxes = detection.validate_boxes(overrides, analysis.image.size)
-        analysis.method = 'manual'
-        analysis.warnings = []
     clean = imaging.ink(analysis.image, settings)
     return analysis, clean, dpi
 
 def preview(source, settings, store, overrides=None):
     sha = digest(source)
-    key = fingerprint([sha, str(source), settings.ink_strength, settings.cleanup, COORDINATE_VERSION, __version__])[:24]
+    key = fingerprint([sha, str(source), settings.ink_strength, settings.cleanup, COORDINATE_VERSION, __version__, 'shared-grid-1'])[:24]
     folder = store.root / 'previews' / key
     meta_path = folder / 'meta.json'
     meta = store.read(str(meta_path.relative_to(store.root)), {})
@@ -135,9 +162,10 @@ def preview(source, settings, store, overrides=None):
         imaging.save(clean, folder/'page.png', dpi)
         meta = {'id': key, 'source': str(source), 'source_sha256': sha, 'coordinate_version': COORDINATE_VERSION,
                 'size': list(clean.size), 'auto_boxes': [b.as_dict() for b in analysis.boxes],
+                'shared_frame': analysis.shared_frame.as_dict() if analysis.shared_frame else None,
                 'warnings': analysis.warnings, 'method': analysis.method, 'angle': analysis.angle}
         atomic_json(meta_path, meta)
-    saved = correction(source, store, sha)
+    saved = correction(source, store, sha, angle=meta['angle'], size=meta['size'])
     boxes = overrides if overrides is not None else saved.get('boxes', meta['auto_boxes'])
     detection.validate_boxes(boxes, meta['size'])
     return {**meta, 'boxes': boxes, 'warnings': [] if saved or overrides is not None else meta['warnings'], 'settings': settings.model_dump()}
@@ -146,7 +174,7 @@ def preview_meta(store, identifier):
     if not identifier.isalnum():
         raise ValueError('Invalid preview')
     meta = store.read(f'previews/{identifier}/meta.json', {})
-    if not meta:
+    if meta.get('coordinate_version') != COORDINATE_VERSION:
         raise ValueError('Reopen the panel editor')
     return meta
 
@@ -175,8 +203,14 @@ def render_preview(store, identifier, values, settings, selected=0):
             imaging.save(imaging.thumbnail(piece, 900), folder/'crop.png')
             imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings), 700), folder/'regular.png')
             imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings, True), 700, pixelated=True), folder/'stylized.png')
-            summary, _ = imaging.summary_canvas(image, boxes, settings)
-            imaging.save(imaging.thumbnail(summary, 700), folder/'summary.png')
+            frame = Box(**meta['shared_frame']) if meta.get('shared_frame') and values == meta['auto_boxes'] else None
+            phases = export_phases(settings)
+            styled = 'regular-carousel' not in phases and bool(phases & {'stylized-carousel', 'stylized-summary'})
+            if len(boxes) == 1 and 'stylized-summary' not in phases:
+                summary = imaging.panel_canvas(piece, settings, styled)
+            else:
+                summary, _ = imaging.summary_canvas(image, boxes, settings, styled, frame)
+            imaging.save(imaging.thumbnail(summary, 700, pixelated=styled), folder/'summary.png')
     return {'id': key}
 
 def folder_name(name):
@@ -226,21 +260,52 @@ def read_lines(path):
         raise ValueError('The caption file has no text lines')
     return lines
 
-def ad_images(folder):
+def folder_images(folder, label):
     if not str(folder).strip():
-        raise ValueError('Choose the ad image folder')
+        raise ValueError(f'Choose the {label} folder')
     try:
         found = sorted(p for p in Path(folder).expanduser().iterdir()
                        if p.is_file() and not p.name.startswith('.') and p.suffix.lower() in SUPPORTED)
     except OSError as exc:
-        raise ValueError(f'Could not read the ad folder: {exc}')
+        raise ValueError(f'Could not read the {label} folder: {exc}')
     if not found:
-        raise ValueError('The ad folder has no images (png, jpg, tif, bmp, webp, gif)')
+        raise ValueError(f'The {label} folder has no images (png, jpg, tif, bmp, webp, gif)')
     return found
 
+def ad_images(folder):
+    return folder_images(folder, 'ad')
+
+def extra_slide_candidates(settings):
+    if settings.extra_slide_mode == 'off':
+        return []
+    if settings.extra_slide_mode == 'folder':
+        images = folder_images(settings.extra_slide_folder, 'extra slides')
+        if len(images) < settings.extra_slide_count:
+            raise ValueError(f'Choose a folder with at least {settings.extra_slide_count} images or reduce the slide count.')
+        return images
+    files = [Path(path).expanduser().resolve() for path in settings.extra_slide_files]
+    if not files:
+        raise ValueError('Choose at least one extra image or turn extra slides off.')
+    if len(set(files)) != len(files):
+        raise ValueError('Choose distinct extra images.')
+    for path in files:
+        if not path.is_file() or path.suffix.lower() not in SUPPORTED:
+            raise ValueError(f'Choose a supported extra image: {path}')
+    return files
+
+def validate_carousel_settings(settings):
+    if 'stylized-carousel' in export_phases(settings):
+        if settings.lines_file:
+            read_lines(settings.lines_file)
+        if settings.ad_enabled:
+            ad_images(settings.ad_folder)
+        extra_slide_candidates(settings)
+
 def write_ad(folder, dest):
-    """Random ad image saved as PNG so every platform accepts the slide; PNGs are copied untouched."""
-    source = random.choice(ad_images(folder))
+    write_slide_image(random.choice(ad_images(folder)), dest)
+
+def write_slide_image(source, dest):
+    """Keep supplied artwork intact and give every slide a PNG filename."""
     if source.suffix.lower() == '.png':
         shutil.copyfile(source, dest)
         return
@@ -344,8 +409,6 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     export_root = validate_output(export_root, [source])
     imaging.validate_enlargement(source, print_scale(settings))
     sha = digest(source)
-    if overrides is None:
-        overrides = correction(source, store, sha).get('boxes')
     target = working_root(export_root, settings, store)/(comic_name or folder_name(source.stem))
     target.mkdir(parents=True, exist_ok=True)
     manifest_path = target/'manifest.json'
@@ -355,7 +418,15 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         previous = {}
     stamp = stamp or time.strftime('%Y-%m-%d_%H%M')
     check(); event('Cleaning scan')
-    analysis, clean, dpi = prepare(source, settings, overrides)
+    analysis, clean, dpi = prepare(source, settings)
+    if overrides is None:
+        overrides = correction(source, store, sha, angle=analysis.angle, size=analysis.image.size).get('boxes')
+    if overrides is not None:
+        if overrides != [box.as_dict() for box in analysis.boxes]:
+            analysis.shared_frame = None
+        analysis.boxes = detection.validate_boxes(overrides, analysis.image.size)
+        analysis.method = 'manual'
+        analysis.warnings = []
     if digest(source) != sha:
         raise ValueError('The scan changed during processing. Retry with the current scan.')
     boxes = [b.as_dict() for b in analysis.boxes]
@@ -367,12 +438,30 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                                                   + ['autoposter-1', settings.ad_folder if settings.ad_enabled else '', settings.lines_file])}
     recipes['stylized-summary'] = fingerprint([sha, settings.ink_strength, settings.cleanup, boxes,
         settings.canvas_width, settings.layout, settings.summary_grid_width, __version__, 'summary-only-1'])
+    for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
+        recipes[phase] = fingerprint([recipes[phase], COORDINATE_VERSION])
+    # Invalidate only social stages whose ordering or summary pixels changed.
+    if analysis.shared_frame or len(boxes) == 1:
+        frame = analysis.shared_frame.as_dict() if analysis.shared_frame else None
+        for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
+            recipes[phase] = fingerprint([recipes[phase], 'original-crop-single-slide-1', frame])
     recipes = {phase: recipe for phase, recipe in recipes.items() if phase in export_phases(settings)}
+    extras = []
+    if 'stylized-carousel' in recipes and settings.extra_slide_mode != 'off':
+        extras = extra_slide_candidates(settings)
+        if settings.extra_slide_mode == 'folder':
+            # Keep the same draw when this comic is retried or its panels are edited.
+            extras = random.Random(str(target)).sample(extras, settings.extra_slide_count)
+        recipes['stylized-carousel'] = fingerprint([recipes['stylized-carousel'], [digest(path) for path in extras]])
     carousel = stylized_folder(target, number, stamp)
     collected_carousel = target.name+'--'+carousel if carousel == 'stylized-carousel' else carousel
     summary_phase = 'regular-carousel' if 'regular-carousel' in recipes else 'stylized-summary' if 'stylized-summary' in recipes else 'stylized-carousel'
     summary_folder = 'regular-carousel' if summary_phase == 'regular-carousel' else carousel
-    summary_slot = 1 if summary_phase == 'stylized-summary' else len(boxes)+1+(1 if summary_phase == 'stylized-carousel' and settings.ad_enabled else 0)
+    summary_slot = 1
+    if len(boxes) > 1 and summary_phase != 'stylized-summary':
+        summary_slot = len(boxes) + 1
+        if summary_phase == 'stylized-carousel':
+            summary_slot += int(settings.ad_enabled) + len(extras)
     public_output = target if settings.export_mode == 'full' else export_root
     if settings.export_mode != 'full' and 'all-social-carousels' in collection_folders(settings):
         public_output = export_root/'all-social-carousels'/collected_carousel
@@ -384,7 +473,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
               **export_paths(export_root, settings),
               'public_output': str(public_output),
               'summary_file': f'{summary_folder}/image-{summary_slot}.png' if summary_phase in recipes else None,
-              'layout': imaging.layout_base.choose_layout(analysis.boxes, settings.layout)}
+              'layout': 'original crop' if analysis.shared_frame and len(boxes) > 1 else imaging.layout_base.choose_layout(analysis.boxes, settings.layout)}
     def checkpoint():
         result['files'] = {str(p.relative_to(target)): digest(p) for p in sorted(target.rglob('*'))
                            if p.is_file() and not any(part.startswith('.') for part in p.relative_to(target).parts) and p.suffix in ('.png','.tif','.txt')}
@@ -421,13 +510,19 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                         for i, box in enumerate(analysis.boxes, 1):
                             check()
                             imaging.save(imaging.panel_canvas(imaging.crop_panel(clean, box), settings, styled), temporary/f'image-{i}.png')
-                    summary, layout = imaging.summary_canvas(clean, analysis.boxes, settings, styled)
-                    result['layout'] = layout
                     slot = 1 if summary_only else len(boxes)+1
                     if styled and not summary_only and settings.ad_enabled:
                         write_ad(settings.ad_folder, temporary/f'image-{slot}.png')
                         slot += 1
-                    imaging.save(summary, temporary/f'image-{slot}.png')
+                    if phase == 'stylized-carousel':
+                        for path in extras:
+                            check()
+                            write_slide_image(path, temporary/f'image-{slot}.png')
+                            slot += 1
+                    if summary_only or len(boxes) > 1:
+                        summary, layout = imaging.summary_canvas(clean, analysis.boxes, settings, styled, analysis.shared_frame)
+                        result['layout'] = layout
+                        imaging.save(summary, temporary/f'image-{slot}.png')
                     if styled and not summary_only and settings.lines_file:
                         (temporary/(folder.name+'.txt')).write_text(random.choice(read_lines(settings.lines_file))+'\n', encoding='utf-8')
                 check()

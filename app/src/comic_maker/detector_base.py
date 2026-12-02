@@ -1,7 +1,7 @@
 """Panel detection with classical corner/edge machine vision. No AI.
 
 Pipeline (all on a 1600 px wide working copy, boxes scaled back to full res):
-ink mask -> deskew (Hough line angles) -> horizontal/vertical line masks ->
+ink mask -> deskew from outer frames or long strokes -> horizontal/vertical line masks ->
 corner junctions -> rectangles from corner quadruples, verified by border
 coverage -> contour candidates through the same verification -> prune merged
 containers and nested rectangles -> reading order -> crop margin.
@@ -104,8 +104,47 @@ def ink_mask(small: np.ndarray) -> np.ndarray:
     return cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 15)
 
 
+def frame_skew(ink: np.ndarray) -> float | None:
+    """Measure the top and bottom of closed frames without voting on their contents."""
+    contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    angles = []
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if not MIN_AREA * ink.size <= area <= MAX_AREA * ink.size:
+            continue
+        _, (rw, rh), _ = cv2.minAreaRect(contour)
+        if area < .89 * rw * rh:
+            continue
+        x, y, w, h = cv2.boundingRect(contour)
+        if not MIN_ASPECT <= w/h <= MAX_ASPECT:
+            continue
+        # Take one outermost sample per column. Leave out the corners where
+        # the near-vertical side of a tilted panel joins its horizontal side.
+        xs, ys = contour[:, 0].T
+        upper = np.full(w, y+h, dtype=np.int32)
+        lower = np.full(w, y-1, dtype=np.int32)
+        np.minimum.at(upper, xs-x, ys)
+        np.maximum.at(lower, xs-x, ys)
+        margin = max(2, round(w*.17))
+        columns = np.arange(margin, w-margin, dtype=np.float32)
+        slopes = []
+        for edge in (upper, lower):
+            samples = np.column_stack((columns, edge[margin:-margin])).astype(np.float32)
+            vx, vy, x0, y0 = cv2.fitLine(samples, cv2.DIST_HUBER, 0, .01, .001).ravel()
+            tilt = float(np.degrees(np.arctan2(vy, vx)))
+            residuals = np.abs((samples[:, 1]-y0)*vx - (columns-x0)*vy)
+            if abs(tilt) <= MAX_DESKEW_DEGREES and np.median(residuals) < max(2, h*.008):
+                slopes.append(tilt)
+        if len(slopes) == 2 and abs(slopes[0]-slopes[1]) < 1.5:
+            angles.append(np.mean(slopes))
+    return float(np.median(angles)) if angles else None
+
+
 def estimate_skew(ink: np.ndarray) -> float:
-    """Length-squared-weighted tilt of long panel-border strokes."""
+    frame_angle = frame_skew(ink)
+    if frame_angle is not None:
+        return frame_angle
+    # Open or partially missing borders can still supply long straight strokes.
     w = ink.shape[1]
     lines = cv2.HoughLinesP(ink, 1, np.pi / 720, threshold=60,
                             minLineLength=int(w * 0.08), maxLineGap=int(w * 0.008))

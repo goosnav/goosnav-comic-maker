@@ -114,10 +114,7 @@ class Jobs:
                 imaging.validate_enlargement(path, pipeline.print_scale(settings))
             except OSError:
                 pass  # An unreadable comic fails in the queue without blocking the others.
-        if 'stylized-carousel' in pipeline.export_phases(settings) and settings.lines_file:
-            pipeline.read_lines(settings.lines_file)
-        if 'stylized-carousel' in pipeline.export_phases(settings) and settings.ad_enabled:
-            pipeline.ad_images(settings.ad_folder)
+        pipeline.validate_carousel_settings(settings)
         target = pipeline.create_run(output, settings)
         names = pipeline.allocate_names(paths)
         job = {'id': uuid.uuid4().hex[:16], 'schema_version': 2, 'created': time.time(), 'stamp': time.strftime('%Y-%m-%d_%H%M'), 'status': 'queued',

@@ -66,9 +66,7 @@ def main():
                 validate_enlargement(path, pipeline.print_scale(settings))
             except OSError:
                 pass
-        if 'stylized-carousel' in pipeline.export_phases(settings):
-            if settings.lines_file: pipeline.read_lines(settings.lines_file)
-            if settings.ad_enabled: pipeline.ad_images(settings.ad_folder)
+        pipeline.validate_carousel_settings(settings)
         root = pipeline.create_run(args.out, settings) if files else None
         results=[]
         for number,(path,name) in enumerate(zip(files,pipeline.allocate_names(files)),1):

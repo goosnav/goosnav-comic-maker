@@ -122,7 +122,11 @@ def panel_canvas(piece, settings, stylized=False):
     frame.paste(piece, ((width-piece.width)//2, (height-piece.height)//2))
     return frame
 
-def summary_canvas(art, boxes, settings, stylized=False):
+def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
+    if shared_frame is not None and len(boxes) > 1:
+        crop = crop_panel(art, shared_frame)
+        grid = settings.model_copy(update={'panel_grid_width': settings.summary_grid_width})
+        return panel_canvas(crop, grid, stylized), 'original crop'
     width, height = settings.canvas_width, settings.canvas_width * 5 // 4
     frame = Image.new('1' if stylized else 'L', (width, height), 255)
     layout = layout_base.choose_layout(boxes, settings.layout)

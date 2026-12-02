@@ -21,6 +21,10 @@ class Settings(BaseModel):
     lines_file: str = ''
     ad_enabled: bool = False
     ad_folder: str = ''
+    extra_slide_mode: Literal['off', 'files', 'folder'] = 'off'
+    extra_slide_files: list[str] = Field(default_factory=list, max_length=5)
+    extra_slide_folder: str = ''
+    extra_slide_count: int = Field(1, ge=1, le=5)
     export_mode: Literal['full', 'batch', 'minimal', 'single'] = 'full'
     single_output: Literal['all-full-size-pages', 'all-social-carousels', 'all-social-summaries', 'all-book-prints', 'all-processed-pages', 'all-social'] = 'all-full-size-pages'
 

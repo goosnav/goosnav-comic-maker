@@ -14,6 +14,7 @@ class Analysis:
     angle: float
     warnings: list[str]
     method: str
+    shared_frame: base.Box | None = None
 
 def score(det):
     if not det.boxes:
@@ -38,7 +39,57 @@ def gutter_candidates(gray):
             boxes.append(base.Box(x0,y0,x1-x0,y1-y0,.65,.4,'gutter'))
     return base.reading_order(base.prune(boxes))
 
+def shared_axis(ink):
+    """Find two outer borders and one shared divider along an axis."""
+    width = ink.shape[1]
+    positions = np.flatnonzero(ink.mean(axis=0) >= .34)
+    if not positions.size:
+        return None
+    runs = np.split(positions, np.flatnonzero(np.diff(positions) > 1) + 1)
+    borders = []
+    for run in runs:
+        # A divider must carry ink almost from end to end. Two close parallel
+        # borders with white between them remain two runs (a gutter).
+        if len(run) > max(6, width * .025):
+            return None
+        band = ink[:, max(0, run[0]-1):min(width, run[-1]+2)]
+        if band.any(axis=1).mean() >= .92:
+            borders.append(run)
+    if len(borders) != 3:
+        return None
+    left, divider, right = borders
+    mid = int(divider[len(divider)//2])
+    if left[0] > width*.05 or right[-1] < width*.95 or not width*.22 < mid < width*.78:
+        return None
+    return int(left[0]), mid, int(right[-1])
+
+
+def check_shared_frame(analysis):
+    boxes = analysis.boxes
+    x, y = min(b.x for b in boxes), min(b.y for b in boxes)
+    end_x, end_y = max(b.x+b.w for b in boxes), max(b.y+b.h for b in boxes)
+    w, h = end_x-x, end_y-y
+    if min(w, h) < 80 or not .85 <= w/h <= 1.18:
+        return analysis
+    crop = analysis.image.crop((x, y, end_x, end_y)).convert('L')
+    # Retain native pixels for narrow gutters and avoid two full-page masks.
+    ink = np.asarray(crop) < 160
+    xs, ys = shared_axis(ink), shared_axis(ink.T)
+    if xs is None or ys is None:
+        return analysis
+    frame = base.Box(x, y, w, h)
+    cx, cy = x+xs[1], y+ys[1]
+    cells = [base.Box(x0, y0, x1-x0, y1-y0)
+             for y0, y1 in ((y, cy+1), (cy, end_y))
+             for x0, x1 in ((x, cx+1), (cx, end_x))]
+    return Analysis(analysis.image, cells, analysis.angle, [], 'shared-border grid', frame)
+
+
 def analyze(image: Image.Image) -> Analysis:
+    return check_shared_frame(analyze_borders(image))
+
+
+def analyze_borders(image: Image.Image) -> Analysis:
     rgb=np.asarray(image)
     gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
     first=base.detect(gray,rgb)

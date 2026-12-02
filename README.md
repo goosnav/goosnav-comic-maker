@@ -23,7 +23,7 @@ Each batch creates a new numbered run. Failed comics do not stop the others. Est
 
 Every mode creates a new numbered run beneath the destination. The selection is remembered for the next batch. Compact modes keep manifests and working files in local app storage, so their exports contain only the selected folders. Editing and retrying use the original batch's mode. Unselected processing stages are skipped. Print enlargement does not affect the original-format filtered pages.
 
-**Single folder → Summary slides only (4:5)** creates `all-social-summaries` with one Red Sun portrait summary per comic, named after the comic. Each summary uses the existing automatic panel layout, summary grid setting, and 2160 × 2700 canvas. This option skips individual slides, ads, captions, and print exports.
+**Single folder → Summary slides only (4:5)** creates `all-social-summaries` with one Red Sun portrait summary per comic, named after the comic. Each summary uses the summary grid setting and a 2160 × 2700 canvas. A detected square with shared panel borders keeps its original composition. This option skips individual slides, ads, captions, and print exports.
 
 For posting, choose **Single folder → Social carousel folders**, then drag the child folders from `all-social-carousels` into Drive:
 
@@ -37,7 +37,7 @@ all-social-carousels/
     stylized-carousel-2026-11-02_1032-01.txt
 ```
 
-The caption filename is the exact name of its containing carousel folder plus `.txt`. Slides are numbered without padding or descriptions. The summary is last; an enabled ad is second to last. Caption files are created when a caption source is selected. Existing collected carousels are brought into this format when the app opens.
+The caption filename is the exact name of its containing carousel folder plus `.txt`. Slides are numbered without padding or descriptions. For multi-panel comics, the summary comes last, after any ad and extra slides. A single-panel comic uses its first slide as its summary and can end with an ad or extra slides. Caption files are created when a caption source is selected. Existing collected carousels are brought into this format when the app opens.
 
 ## Upload carousels to Google Drive
 
@@ -49,14 +49,17 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 
 ## Print and social quality
 
+- The processor straightens tilted scans using the top and bottom edges of panel frames before it detects panels or cleans the page. The editor and exports use the same full-resolution, straightened scan.
 - **Print:** cleaned full page and comic-only crop, each as lossless PNG and TIFF. Both contain black ink and white paper at full source resolution. The crop encloses accepted panel boundaries with a small margin.
 - **DPI:** preserve source DPI, or use 600 when missing. Optional integer print enlargement increases DPI proportionally, preserving physical print size. It enlarges existing pixels; it cannot reconstruct missing scan detail.
-- **Regular carousel:** one 2160 × 2700 slide per panel, followed by a summary. High-quality resizing retains fine strokes.
+- **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
 - **Stylized carousel:** Red Sun black-and-white processing applied separately to full-resolution cleaned panel crops. Defaults are 512 pixels across each panel's artwork and 1024 across each summary panel's artwork. Final fitting uses nearest-neighbor resizing without dithering or gray fringes.
 
 **Caption lines:** pick a .txt file on the main screen (remembered between launches). Each stylized carousel folder gets a `<carousel-folder-name>.txt` holding one randomly chosen non-blank line from it. Stylized folders are named `stylized-carousel-<date>_<time>-<NN>`; NN is the comic's position in the run. Leave the field blank to skip captions.
 
-**Ad slide:** tick *Add random ad before summary* and choose a folder of images (png, jpg, tif, bmp, webp, gif). One random image per comic is saved as `image-N.png` right before the summary, and the summary shifts to the next number. It applies to the stylized carousel only. Non-PNG images are converted to PNG; PNGs are copied unchanged.
+**Ad slide:** tick *Include an ad after the panels* and choose a folder of images (png, jpg, tif, bmp, webp, gif). One random image per comic is saved as `image-N.png` after the last panel. Multi-panel comics place the summary after the ad. It applies to the stylized carousel only. Non-PNG images are converted to PNG; PNGs are copied unchanged.
+
+**Extra slides** default to *None*. Choose *Selected images* to add up to five CTA or other images across folders. Use *Move earlier* to set their posting order. Choose *Random from folder* to draw one to five distinct images per comic. Extra slides follow the panels and optional ad in the stylized carousel, before the multi-panel summary. The app remembers the selection between launches.
 
 `all-social-carousels` holds a complete copy of every stylized folder (slides, ad, caption) so you can drag them all at once.
 
@@ -68,11 +71,11 @@ Inputs are limited to 85 megapixels. Enlarged print outputs have a separate 200-
 
 Open **Edit panels** on an imported comic or a completed result. Saved boundaries load immediately. The editor uses full-resolution coordinates in the deskewed scan.
 
-- **Select** is the default. Drag a panel body to move it; drag any of eight handles to resize it.
+- **Select** is the default. Drag a panel body to move it. Drag a handle to resize it. A temporary magnifier shows the scan pixels and the crop boundary while you drag an edge or draw a panel.
 - Use **Add panel** to draw a new region. Delete and reorder panels with the sidebar controls.
 - Use **Fit**, **100%**, **Zoom to panel**, and **Pan**. Hold Space to pan or Ctrl/Cmd while scrolling to zoom.
 - Arrow keys nudge one source pixel; Shift + arrow nudges ten. Delete/Backspace deletes the selected panel. Ctrl/Cmd + Z undoes; Ctrl/Cmd + Shift + Z or Y redoes.
-- Edit coordinates directly. Crop, regular, stylized, and summary previews update from cached cleanup.
+- The summary sits beside the scan on desktop and below it on narrow screens. It updates when you finish a boundary or reading-order edit. Crop, regular, stylized, and summary previews reuse the cleaned scan.
 - **Save boundaries** commits corrections. **Cancel**, Close, and Escape discard unsaved edits. **Restore automatic detection** changes the draft.
 - **Save & regenerate** updates only that comic in its existing run. A boundary-only correction leaves full-page print masters unchanged, replaces affected outputs, removes obsolete slides, and refreshes collected social copies. On an imported comic, **Save & process** starts a new run.
 
@@ -129,7 +132,7 @@ comic-maker-run-001/
 
 `all-book-prints` collects the cleaned comic-only crops; `all-processed-pages` collects the cleaned full scans. Both contain byte-identical PNG and TIFF copies, retaining print dimensions and DPI. Completed print stages are collected even if a later carousel stage fails. Regeneration refreshes the affected copies; restarting or retrying also repairs missing copies. Opening the app fills in missing collections for existing version 2 runs from saved exports.
 
-The summary is saved once in each version, numbered after its panels. `all-social` contains byte-identical copies of only the Red Sun stylized slides and summaries. Regular slides stay in each comic’s `regular-carousel` folder. Prefixes distinguish comics; numbers preserve reading order. Duplicate comic names receive deterministic suffixes. Marked export folders are excluded from recursive discovery.
+Multi-panel carousels include one summary in each version. A single-panel carousel uses the panel slide as its summary. `all-social` contains byte-identical copies of only the Red Sun stylized slides and summaries. Regular slides stay in each comic’s `regular-carousel` folder. Prefixes distinguish comics; numbers preserve reading order. Duplicate comic names receive deterministic suffixes. Marked export folders are excluded from recursive discovery.
 
 Manifests and recipes use version 2, with completed stages and output hashes. Replacement files are prepared before successful exports are replaced. Older exports remain untouched and accessible through history. Saved cleanup preferences migrate; obsolete AI and exclusive-style preferences are discarded. AI colorization, vision recovery, providers, and request accounting have been removed.
 

@@ -179,6 +179,28 @@ def test_deskew_does_not_make_inner_lines_the_crop(angle):
     assert_encloses(result.boxes[0], FRAME, tolerance=5)
 
 
+@pytest.mark.parametrize("tilt", [0, 2.5, -2.5])
+def test_deskew_tracks_frames_even_when_interior_hatching_dominates(tilt):
+    image = Image.new("L", (1500, 900), 255)
+    draw = ImageDraw.Draw(image)
+    frames = [(x, 220, x+410, 650) for x in (100, 540, 980)]
+    for bounds in frames:
+        draw.rectangle(bounds, outline=75, width=3)
+    for y in range(240, 605, 8):
+        draw.line((990, y, 1360, y+45), fill=5, width=3)
+    for x in range(1010, 1350, 20):
+        draw.line((x, 240, x, 625), fill=50, width=2)
+    scan = image.rotate(tilt, Image.Resampling.BICUBIC, fillcolor=255)
+    result = detector.detect(np.asarray(scan))
+    assert result.angle == pytest.approx(-tilt, abs=.12)
+    assert len(result.boxes) == 3
+    for box, bounds in zip(result.boxes, frames):
+        assert_encloses(box, bounds)
+    assert result.render_image.shape[:2] == (900, 1500)
+    if tilt == 0:
+        assert np.array_equal(result.render_image[:, :, 0], np.asarray(image))
+
+
 def test_large_missing_bottom_section_keeps_art_below_competing_line():
     image = Image.new("L", (1200, 900), 255)
     draw = ImageDraw.Draw(image)

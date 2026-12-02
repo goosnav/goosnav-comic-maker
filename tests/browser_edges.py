@@ -1,0 +1,166 @@
+"""Run: PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_edges.py
+
+Uses installed Google Chrome. Set BROWSER_EXECUTABLE for another Chromium build.
+"""
+import os
+import re
+import socket
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+from playwright.sync_api import expect, sync_playwright
+import uvicorn
+
+from comic_maker.server import create_app
+from comic_maker.settings import Store
+
+
+def editor_checks(page, url, source):
+    errors = []
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.goto(url)
+    page.get_by_text('Paste paths', exact=True).click()
+    page.locator('#paths').fill(str(source))
+    page.locator('#scan').click()
+    edit = page.locator('#sources [data-edit]')
+    edit.click()
+
+    loupe = page.locator('#edge-loupe')
+    summary = page.locator('#summary-preview')
+    canvas = page.locator('#editor-viewport')
+    expect(summary).to_have_attribute('src', re.compile(r'/summary\.png$'))
+    summary.evaluate('el => el.decode()')
+    expect(page.locator('.panel-entry')).to_have_count(2)
+    expect(loupe).to_be_hidden()
+    width = page.viewport_size['width']
+    if width > 560:
+        s, c = summary.bounding_box(), canvas.bounding_box()
+        assert s['x'] >= c['x'] + c['width'] - 2 and s['y'] < c['y'] + c['height'] / 2
+        assert s['width'] >= 150
+    else:
+        assert page.locator('#editor-dialog').evaluate('e => e.scrollWidth <= e.clientWidth + 2')
+        assert summary.bounding_box()['y'] >= canvas.bounding_box()['y'] + canvas.bounding_box()['height'] - 2
+        expect(summary).to_be_visible()
+    page.locator('#fit-page').click()
+    original_width = int(page.locator('#box-w').input_value())
+    previous_summary = summary.get_attribute('src')
+    edge = page.locator('#editor-overlay [data-index="0"][data-part="e"]')
+    edge.scroll_into_view_if_needed()
+    r = edge.bounding_box()
+    x, y = r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    expect(loupe).to_be_visible()
+    # Check that actual dark scan ink is present alongside the colored overlay.
+    assert page.locator('#edge-loupe-canvas').evaluate("""el => {
+        const data = el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+        let dark = 0;
+        for(let i = 0; i < data.length; i += 4)
+            if(data[i] < 80 && data[i] === data[i+1] && data[i] === data[i+2] && data[i+3]) dark++;
+        return dark > 8;
+    }""")
+    anchor = page.locator('#edge-loupe-point').text_content()
+    page.mouse.move(x - 12, y, steps=4)
+    expect(page.locator('#edge-loupe-point')).not_to_have_text(anchor)
+    changed_width = int(page.locator('#box-w').input_value())
+    assert changed_width < original_width
+    anchor_x, anchor_y = map(int, re.findall(r'\d+', page.locator('#edge-loupe-point').inner_text()))
+    assert anchor_x == int(page.locator('#box-x').input_value()) + changed_width
+    box_y = int(page.locator('#box-y').input_value())
+    assert box_y <= anchor_y <= box_y + int(page.locator('#box-h').input_value())
+    page.mouse.up()
+    expect(loupe).to_be_hidden()
+    expect(summary).not_to_have_attribute('src', previous_summary)
+    page.locator('#undo').click()
+    expect(page.locator('#box-w')).to_have_value(str(original_width))
+
+    # The neighboring panel must not intercept a selected handle on a shared edge.
+    neighbor = page.locator('#editor-overlay [data-index="1"][data-part="body"]')
+    left = int(page.locator('#box-x').input_value())
+    page.locator('#box-w').fill(str(int(neighbor.get_attribute('x')) - left))
+    page.locator('#box-w').press('Tab')
+    edge.scroll_into_view_if_needed()
+    assert edge.evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width * 0.75, r.y + r.height / 2) === el;
+    }""")
+    page.locator('#undo').click()
+    expect(page.locator('#box-w')).to_have_value(str(original_width))
+
+    # Repeat at a different zoom and cancel the drag; the draft must roll back.
+    page.locator('#fit-panel').click()
+    edge.scroll_into_view_if_needed()
+    r = edge.bounding_box()
+    x, y = r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 8, y)
+    expect(loupe).to_be_visible()
+    page.keyboard.press('Escape')
+    page.mouse.up()
+    expect(loupe).to_be_hidden()
+    expect(page.locator('#box-w')).to_have_value(str(original_width))
+
+    page.locator('#fit-page').click()
+    page.locator('#add-tool').click()
+    scan = page.locator('#editor-image').bounding_box()
+    x, y = scan['x'] + 8, scan['y'] + 8
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 22, y + 25, steps=3)
+    expect(loupe).to_be_visible()
+    page.mouse.up()
+    expect(loupe).to_be_hidden()
+    expect(page.locator('.panel-entry')).to_have_count(3)
+    page.locator('#undo').click()
+    expect(page.locator('.panel-entry')).to_have_count(2)
+    page.locator('#box-w').fill(str(changed_width))
+    page.locator('#save-boundaries').click()
+    expect(page.locator('#editor-status')).to_have_text('Boundaries saved.')
+    page.locator('#editor-cancel').click()
+    edit.click()
+    expect(page.locator('#box-w')).to_have_value(str(changed_width))
+    assert not errors, errors
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+        work = Path(directory)
+        image = Image.new('L', (1400, 1000), 'white')
+        pen = ImageDraw.Draw(image)
+        for x in (95, 735):
+            pen.rectangle((x, 125, x+520, 815), outline=30, width=8)
+            pen.ellipse((x+80, 300, x+365, 560), outline=20, width=5)
+        image = image.rotate(2, fillcolor=255)
+        browser = playwright.chromium.launch(channel='chrome', executable_path=os.getenv('BROWSER_EXECUTABLE'))
+        try:
+            for w, h in [(1440, 900), (834, 768), (390, 844)]:
+                source = work/f'comic-{w}.png'
+                image.save(source)
+                with socket.socket() as sock:
+                    sock.bind(('127.0.0.1', 0))
+                    app = create_app(Store(work/f'state-{w}'), 'test')
+                    server = uvicorn.Server(uvicorn.Config(app, log_level='warning'))
+                    thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+                    thread.start()
+                    try:
+                        until = time.monotonic() + 10
+                        while not server.started and time.monotonic() < until:
+                            time.sleep(.02)
+                        assert server.started
+                        page = browser.new_page(viewport={'width': w, 'height': h})
+                        editor_checks(page, f'http://127.0.0.1:{sock.getsockname()[1]}', source)
+                        page.close()
+                        print(f'Passed at {w} × {h}')
+                    finally:
+                        server.should_exit = True
+                        thread.join(15)
+        finally:
+            browser.close()
+
+
+if __name__ == '__main__':
+    main()

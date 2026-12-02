@@ -177,7 +177,7 @@ def test_regeneration_reuses_page_updates_collected_files_and_removes_old_slides
         assert pipeline.digest(crop_copy)!=crop_before
         assert pipeline.digest(crop_copy)==pipeline.digest(target/'print/comic.png')
         assert not (target/'regular-carousel/image-3.png').exists()
-        assert len(list(Path(job['social_output']).glob('*.png')))==2
+        assert len(list(Path(job['social_output']).glob('*.png')))==1
         for path in Path(job['social_output']).glob('*.png'):
             assert pipeline.digest(path)==updated['items'][0]['result']['social_files'][path.name]
     finally:jobs.close()
@@ -210,7 +210,7 @@ def test_uncertain_comic_exports_and_is_flagged(tmp_path):
     source=tmp_path/'uncertain.png';Image.new('RGB',(320,200),'white').save(source)
     result=pipeline.process(source,pipeline.create_run(tmp_path/'out'),Settings(),Store(tmp_path/'state'))
     assert result['status']=='complete' and result['needs_review'] and result['warnings']
-    assert result['panel_count']==1 and len(result['social_files'])==2
+    assert result['panel_count']==1 and len(result['social_files'])==1
 
 
 def test_duplicate_names_get_distinct_collected_copies(tmp_path):
@@ -419,3 +419,148 @@ def test_destination_defaults_inside_the_source_folder(tmp_path):
     with TestClient(create_app(Store(tmp_path/'state'),'t')) as client:
         client.post('/api/scan',headers={'x-session':'t'},json={'paths':[str(folder)],'destination':str(tmp_path),'manual':False})
         assert client.get('/api/state').json()['default_output']==str(folder)
+
+
+def test_shared_square_preserves_page_geometry_and_reading_order(tmp_path):
+    source = tmp_path/'grid.png'
+    page = Image.new('RGB', (700, 820), 'white')
+    pen = ImageDraw.Draw(page)
+    pen.rectangle((50, 110, 650, 710), outline='black', width=3)
+    pen.line((326, 110, 326, 710), fill='black', width=3)
+    pen.line((50, 433, 650, 433), fill='black', width=3)
+    for i, (x, y) in enumerate([(80,140),(380,140),(80,480),(380,480)], 1):
+        pen.rectangle((x, y, x+i*7, y+40), fill='black')
+    page.save(source)
+    settings = Settings(layout='stack')
+    result = pipeline.process(source, tmp_path/'out', settings, Store(tmp_path/'store'))
+    assert result['panel_count'] == 4 and result['layout'] == 'original crop'
+    a = detection.analyze(page)
+    for box, point in zip(a.boxes, [(80,140),(380,140),(80,480),(380,480)]):
+        assert box.x <= point[0] < box.x+box.w and box.y <= point[1] < box.y+box.h
+    with Image.open(Path(result['output'])/result['summary_file']) as summary:
+        expected = imaging.panel_canvas(imaging.crop_panel(imaging.ink(page, settings), a.shared_frame), settings)
+        assert np.array_equal(np.asarray(summary), np.asarray(expected))
+
+
+def test_spaced_square_uses_existing_layout():
+    page = Image.new('RGB', (700, 820), 'white')
+    pen = ImageDraw.Draw(page)
+    for x in (50, 360):
+        for y in (110, 420):
+            pen.rectangle((x, y, x+290, y+290), outline='black', width=3)
+    analysis = detection.analyze(page)
+    assert len(analysis.boxes) == 4 and analysis.shared_frame is None
+
+
+def test_single_panel_then_ad_only(tmp_path):
+    ads = tmp_path/'ads'
+    ads.mkdir()
+    Image.new('RGB', (72, 72), 'red').save(ads/'ad.png')
+    page = Image.new('RGB', (700, 820), 'white')
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((50, 110, 650, 710), outline='black', width=2)
+    draw.line((326, 330, 326, 710), fill='black', width=2)
+    page.save(tmp_path/'single.png')
+    result = pipeline.process(tmp_path/'single.png', tmp_path/'out', Settings(ad_enabled=True, ad_folder=str(ads)), Store(tmp_path/'state'))
+    assert result['panel_count'] == 1
+    target = Path(result['output'])
+    styled = next(target.glob('stylized-carousel*'))
+    assert [p.name for p in pipeline.carousel_slides(styled)] == ['image-1.png', 'image-2.png']
+    assert pipeline.digest(styled/'image-2.png') == pipeline.digest(ads/'ad.png')
+    assert [p.name for p in pipeline.carousel_slides(target/'regular-carousel')] == ['image-1.png']
+    assert result['summary_file'] == 'regular-carousel/image-1.png'
+
+
+def test_selected_extra_slides_reach_drive_in_order_and_can_be_disabled(tmp_path):
+    from comic_maker.drive import carousel_exports
+    source = tmp_path/'comic.png'
+    drawing(source)
+    paths = []
+    for name, color in [('patreon', 'red'), ('thanks', 'blue'), ('ads', 'green')]:
+        folder = tmp_path/name
+        folder.mkdir()
+        path = folder/'card.png'
+        Image.new('RGB', (80, 100), color).save(path)
+        paths.append(path)
+    settings = Settings(export_mode='single', single_output='all-social-carousels',
+                        ad_enabled=True, ad_folder=str(paths[2].parent),
+                        extra_slide_mode='files', extra_slide_files=[str(path) for path in paths[:2]])
+    root = pipeline.create_run(tmp_path/'exports', settings)
+    store = Store(tmp_path/'state')
+    result = pipeline.process(source, root, settings, store)
+    job = {'output': str(root), 'carousel_output': result['carousel_output'],
+           'items': [{'status': 'complete', 'result': result}]}
+    _, slides = carousel_exports(job)[0]
+    assert [p.name for p in slides] == [f'image-{n}.png' for n in range(1, 7)]
+    assert [p.read_bytes() for p in slides[2:5]] == [p.read_bytes() for p in (paths[2], paths[0], paths[1])]
+    assert result['summary_file'].endswith('/image-6.png')
+    summary = slides[-1].read_bytes()
+
+    off = settings.model_copy(update={'extra_slide_mode': 'off'})
+    result = pipeline.process(source, root, off, store)
+    assert result['summary_file'].endswith('/image-4.png')
+    assert pipeline.carousel_slides(slides[0].parent) == slides[:4]
+    assert slides[3].read_bytes() == summary
+
+
+def test_random_extra_slides_are_distinct_and_repeatable_without_an_ad(tmp_path):
+    folder = tmp_path/'cards'
+    folder.mkdir()
+    for i in range(6):
+        Image.new('RGB', (40, 50), (i*40, 0, 0)).save(folder/f'{i}.bmp')
+    source = tmp_path/'comic.png'
+    drawing(source)
+    settings = Settings(export_mode='single', single_output='all-social-carousels',
+                        extra_slide_mode='folder', extra_slide_folder=str(folder), extra_slide_count=5)
+    root = pipeline.create_run(tmp_path/'exports', settings)
+    store = Store(tmp_path/'state')
+    result = pipeline.process(source, root, settings, store)
+    assert result['summary_file'].endswith('/image-8.png')
+    slides = pipeline.carousel_slides(next(Path(result['carousel_output']).iterdir()))
+    colors = []
+    for path in slides[2:7]:
+        with Image.open(path) as image:
+            assert image.format == 'PNG'
+            colors.append(image.getpixel((0, 0)))
+    assert len(set(colors)) == 5
+    assert pipeline.process(source, root, settings, store)['cached']
+    (Path(result['output'])/result['summary_file']).unlink()
+    regenerated = pipeline.process(source, root, settings, store)
+    assert regenerated['files'] == result['files']
+
+
+def test_extra_slide_options_validate_only_active_carousels(tmp_path):
+    (tmp_path/'one.png').touch()
+    settings = Settings(extra_slide_mode='folder', extra_slide_folder=str(tmp_path), extra_slide_count=2)
+    with pytest.raises(ValueError, match='at least 2'):
+        pipeline.validate_carousel_settings(settings)
+    pipeline.validate_carousel_settings(settings.model_copy(update={'extra_slide_mode': 'off'}))
+    pipeline.validate_carousel_settings(settings.model_copy(update={'export_mode': 'single', 'single_output': 'all-social-summaries'}))
+    with pytest.raises(ValueError, match='at least one'):
+        pipeline.validate_carousel_settings(Settings(extra_slide_mode='files'))
+    with pytest.raises(ValueError, match='supported extra image'):
+        pipeline.validate_carousel_settings(Settings(extra_slide_mode='files', extra_slide_files=[str(tmp_path/'missing.png')]))
+    with pytest.raises(ValueError):
+        Settings(extra_slide_mode='files', extra_slide_files=['slide.png'] * 6)
+
+
+def test_manual_boxes_follow_deskew_upgrade_and_stale_previews_cannot_overwrite(tmp_path):
+    from comic_maker.settings import atomic_json
+    source = tmp_path/'scan.png'
+    drawing(source)
+    store = Store(tmp_path/'state')
+    sha = pipeline.digest(source)
+    boxes = [{'x': 400, 'y': 100, 'w': 100, 'h': 100}]
+    record = {'source_sha256': sha, 'coordinate_version': 1, 'boxes': boxes}
+    atomic_json(store.root/'corrections.json', {f'1:{sha}': record})
+    meta = {**record, 'size': [1200, 800], 'angle': -3., 'source': str(source)}
+    atomic_json(store.root/'previews/legacy/meta.json', meta)
+    assert pipeline.correction(source, store, sha, angle=-3., size=meta['size'])['boxes'] == boxes
+    saved = pipeline.correction(source, store, sha, angle=0., size=meta['size'])
+    # The top-left panel moves left and down when the new page rotates counterclockwise.
+    box = saved['boxes'][0]
+    assert box['x'] < boxes[0]['x'] and box['y'] > boxes[0]['y']
+    assert box['w'] > 100 and box['h'] > 100
+    with pytest.raises(ValueError, match='Reopen'):
+        pipeline.save_correction(source, store, 'legacy', boxes)
+    assert store.read('corrections.json', {}) == {f'1:{sha}': record}
