@@ -202,15 +202,17 @@ def render_preview(store, identifier, values, settings, selected=0):
             piece = imaging.crop_panel(image, boxes[selected])
             imaging.save(imaging.thumbnail(piece, 900), folder/'crop.png')
             imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings), 700), folder/'regular.png')
-            imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings, True), 700, pixelated=True), folder/'stylized.png')
+            pixelated = settings.pixel_grid and not settings.newsprint
+            slide = imaging.panel_canvas(piece, settings, True)
+            imaging.save(imaging.thumbnail(slide, 1280 if settings.newsprint else 700, pixelated=pixelated), folder/'stylized.png')
             frame = Box(**meta['shared_frame']) if meta.get('shared_frame') and values == meta['auto_boxes'] else None
             phases = export_phases(settings)
-            styled = 'regular-carousel' not in phases and bool(phases & {'stylized-carousel', 'stylized-summary'})
+            styled = bool(phases & {'stylized-carousel', 'stylized-summary'}) and (settings.newsprint or 'regular-carousel' not in phases)
             if len(boxes) == 1 and 'stylized-summary' not in phases:
-                summary = imaging.panel_canvas(piece, settings, styled)
+                summary = slide if styled else imaging.panel_canvas(piece, settings)
             else:
                 summary, _ = imaging.summary_canvas(image, boxes, settings, styled, frame)
-            imaging.save(imaging.thumbnail(summary, 700, pixelated=styled), folder/'summary.png')
+            imaging.save(imaging.thumbnail(summary, 700, pixelated=styled and pixelated), folder/'summary.png')
     return {'id': key}
 
 def folder_name(name):
@@ -440,6 +442,9 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         settings.canvas_width, settings.layout, settings.summary_grid_width, __version__, 'summary-only-1'])
     for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
         recipes[phase] = fingerprint([recipes[phase], COORDINATE_VERSION])
+    if settings.newsprint or not settings.pixel_grid:
+        for phase in ('stylized-carousel', 'stylized-summary'):
+            recipes[phase] = fingerprint([recipes[phase], settings.pixel_grid, settings.newsprint, 'press-1'])
     # Invalidate only social stages whose ordering or summary pixels changed.
     if analysis.shared_frame or len(boxes) == 1:
         frame = analysis.shared_frame.as_dict() if analysis.shared_frame else None

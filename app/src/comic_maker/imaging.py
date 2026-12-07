@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageOps, ImageCms
 from .settings import Settings, atomic_bytes
 from .detector_base import Box
-from . import layout_base, red_sun
+from . import layout_base, newsprint, red_sun
 
 MAX_PIXELS = 85_000_000
 MAX_PRINT_PIXELS = 200_000_000
@@ -111,16 +111,17 @@ def resize_piece(piece, size, stylized=False):
     return piece.resize(size, Image.Resampling.NEAREST if stylized else Image.Resampling.LANCZOS)
 
 def panel_canvas(piece, settings, stylized=False):
-    if stylized:
+    pixelated = stylized and settings.pixel_grid
+    if pixelated:
         piece = red_sun.process(piece, settings.panel_grid_width)
     else:
         piece = piece.convert('L')
     width, height = settings.canvas_width, settings.canvas_width * 5 // 4
-    frame = Image.new('1' if stylized else 'L', (width, height), 255)
+    frame = Image.new('1' if pixelated else 'L', (width, height), 255)
     scale = min(width * .95 / piece.width, height * .95 / piece.height)
-    piece = resize_piece(piece, (piece.width * scale, piece.height * scale), stylized)
+    piece = resize_piece(piece, (piece.width * scale, piece.height * scale), pixelated)
     frame.paste(piece, ((width-piece.width)//2, (height-piece.height)//2))
-    return frame
+    return newsprint.process(frame) if stylized and settings.newsprint else frame
 
 def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
     if shared_frame is not None and len(boxes) > 1:
@@ -128,15 +129,18 @@ def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
         grid = settings.model_copy(update={'panel_grid_width': settings.summary_grid_width})
         return panel_canvas(crop, grid, stylized), 'original crop'
     width, height = settings.canvas_width, settings.canvas_width * 5 // 4
-    frame = Image.new('1' if stylized else 'L', (width, height), 255)
+    pixelated = stylized and settings.pixel_grid
+    frame = Image.new('1' if pixelated else 'L', (width, height), 255)
     layout = layout_base.choose_layout(boxes, settings.layout)
     placements, _ = layout_base.place(boxes, layout_base.row_plans(boxes)[layout])
     factor = width / 1080
     for box, (x,y,w,h) in zip(boxes, placements):
         piece = crop_panel(art, box)
-        piece = red_sun.process(piece, settings.summary_grid_width) if stylized else piece.convert('L')
-        piece = resize_piece(piece, (w * factor, h * factor), stylized)
+        piece = red_sun.process(piece, settings.summary_grid_width) if pixelated else piece.convert('L')
+        piece = resize_piece(piece, (w * factor, h * factor), pixelated)
         frame.paste(piece, (round(x*factor), round(y*factor)))
+    if stylized and settings.newsprint:
+        frame = newsprint.process(frame)
     return frame, layout
 
 def thumbnail(img, edge=1400, pixelated=False):

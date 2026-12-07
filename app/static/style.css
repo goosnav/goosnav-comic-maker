@@ -77,3 +77,10 @@ header nav a{align-self:center;font-size:13px;color:var(--muted);text-underline-
     flex:1 0 415px;
   }
 }
+
+#slide-effects {display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px}
+#slide-effects input {flex:none}
+#enlarge-stylized {display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;font-size:12px}
+#enlarge-stylized span {text-decoration:underline;text-underline-offset:2px}
+#slide-preview {width:fit-content}
+#large-slide {display:block;width:min(700px,78vw,58vh);height:auto}
