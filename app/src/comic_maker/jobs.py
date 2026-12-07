@@ -21,6 +21,7 @@ def load_job(data):
     settings = job.get('settings') or {}
     if settings.get('newsprint'):
         settings.setdefault('newsprint_style', 'original')
+        settings.setdefault('paper_tone', 'warm')
     return job
 
 class Jobs:

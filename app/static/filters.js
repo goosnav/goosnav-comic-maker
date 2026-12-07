@@ -37,6 +37,7 @@ function setupFilters() {
       dither: $('dither').value,
       newsprint: $('newsprint').checked,
       newsprint_style: $('newsprint-style').value,
+      paper_tone: $('paper-tone').value,
       saturation: $('saturation').valueAsNumber,
       paper_grain: $('paper-grain').valueAsNumber,
       color_bleed: $('color-bleed').valueAsNumber
@@ -114,6 +115,10 @@ function setupFilters() {
       ['press-options', $('newsprint-style').value !== 'original'],
       ['grid-options', $('pixel-grid').checked]
     ]) $(id).hidden = $(id).disabled = !enabled;
+    const earlierFinish = ['stock', 'press', 'original'].includes($('newsprint-style').value);
+    $('paper-limit').hidden = earlierFinish;
+    $('saturation-label').textContent = earlierFinish && $('paper-tone').value === 'warm'
+      ? 'Saturation' : 'Bleed saturation';
     $('saturation-value').value = $('saturation').value + '%';
     $('grain-value').value = $('paper-grain').value + '%';
     $('bleed-value').value = $('color-bleed').value + '%';
@@ -137,7 +142,8 @@ function setupFilters() {
     $('summary-grid').value = v.summary_grid_width ?? '';
     $('dither').value = v.dither ?? 'none';
     $('newsprint').checked = !!v.newsprint;
-    $('newsprint-style').value = v.newsprint_style ?? 'stock';
+    $('newsprint-style').value = v.newsprint_style ?? 'sunday';
+    $('paper-tone').value = v.paper_tone ?? 'neutral';
     $('saturation').value = v.saturation ?? 100;
     $('paper-grain').value = v.paper_grain ?? 100;
     $('color-bleed').value = v.color_bleed ?? 100;

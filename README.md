@@ -57,14 +57,17 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 - **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
 - **Stylized carousel** uses the choices in **Filters** beside Export. Select a scan first to preview the first panel or summary. Click the lettering to see it at 100%, then drag to inspect nearby lines. **Save filters** remembers your choices for future batches. Cancel discards the draft.
 
-**Newsprint** is off by default. Use the **Newsprint** and **Red Sun** checkboxes beside **Filters** to switch either effect on or off. Choose **Scanned newsprint** in Filters for real paper grain.
+Use the **Newsprint** and **Red Sun** checkboxes beside **Filters** to switch either effect on or off. Newsprint is disabled on a fresh installation.
 
-- **Paper grain** adjusts the fibers, flecks and uneven tone of the paper.
-- **Color bleed** adjusts how far the yellow and turquoise impressions drift from the dark ink. Set it to zero to remove the colored edges.
-- **Saturation** ranges from grayscale at 0% to stronger color at 300%. The default is 100%.
-- **Newspaper (previous)** and **Original (subtle)** reproduce the earlier finishes.
+**Sunday comics** is the default newsprint finish. Pressure varies the ink spread along the edges of each stroke. **Fine print** uses smaller fibers and sharper ink edges. **Daily newsprint** simulates ink soaking along longer fibers, with occasional dry spots. Each uses a separate texture assembled from small blank paper samples in the three reference images. The app varies the placement by slide and batch. Retries reuse the saved placement. Each slide uses one continuous crop. The textures are sized for 2160 × 2700 exports. Enlarging a slide also enlarges its fibers and adds no new paper detail.
 
-The bundled texture combines blank areas of a [Library of Congress newspaper scan from October 26, 1896](https://tile.loc.gov/storage-services/service/sgp/sgpbatches/batch_dlc_delancey_ver02/data/sn84024350/print2436/1896102601/0390.pdf) with fibers from [ambientCG Paper 006](https://ambientcg.com/view?id=Paper006) ([CC0](https://docs.ambientcg.com/license/)). The app varies the crop, rotation and reflection by slide and batch. Retries use the batch’s saved texture placement.
+- **Neutral (color bleed only)** keeps the paper and solid ink grayscale. **Warm paper** adds a light cream tint.
+- **Paper grain** adjusts texture strength. **Color bleed** adjusts the offset around the ink.
+- **Bleed saturation** controls edge color from 0% to 300%. On all three new finishes the paper tone stays fixed.
+
+**Earlier finishes** includes Scanned newsprint, Newspaper and Original. Choose Warm paper to reproduce their earlier appearance, including whole-image saturation. Existing batches retain their original settings. Saved Scanned newsprint and Newspaper preferences switch to Sunday comics with neutral paper on upgrade.
+
+The earlier Scanned newsprint texture combines blank areas of a [Library of Congress newspaper scan](https://tile.loc.gov/storage-services/service/sgp/sgpbatches/batch_dlc_delancey_ver02/data/sn84024350/print2436/1896102601/0390.pdf) with fibers from [ambientCG Paper 006](https://ambientcg.com/view?id=Paper006) ([CC0](https://docs.ambientcg.com/license/)).
 
 **Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering affects gray pixels left by grid reduction. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
 

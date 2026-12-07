@@ -59,8 +59,10 @@ def main():
     if args.command=='batch':
         values=json.loads(args.settings.read_text()) if args.settings else store.settings().model_dump()
         if args.pattern: values['pattern']=args.pattern
+        if values.get('newsprint_style') in ('stock', 'press', 'original'):
+            values.setdefault('paper_tone', 'warm')
         settings=Settings.model_validate(values)
-        if settings.newsprint_style == 'stock' and settings.newsprint:
+        if settings.newsprint and settings.newsprint_style not in ('original', 'press'):
             settings.paper_seed = secrets.randbits(32)
         files,warnings=pipeline.discover(args.paths,settings)
         for path in files:

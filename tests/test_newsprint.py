@@ -27,10 +27,9 @@ def test_newsprint_preserves_dark_ink_and_adds_textured_paper():
     settings = Settings(newsprint=True, pixel_grid=False)
     rendered = imaging.panel_canvas(panel, settings, stylized=True)
     assert rendered.mode == 'RGB' and rendered.size == (2160, 2700)
-    # The margin is blank in the drawing. Check grain and paper warmth there,
-    # independently of the contrast supplied by the black artwork.
+    # The blank margin carries grain but stays neutral even with colored edges.
     paper = np.asarray(rendered.crop((0, 0, 2160, 40)))
-    assert paper[:, :, 0].mean() > paper[:, :, 2].mean()
+    assert np.array_equal(paper.min(2), paper.max(2))
     assert paper.mean() > 200 and paper[:, :, 1].std() > 1
     assert rendered.convert('L').getextrema()[0] < 70
 
@@ -99,18 +98,21 @@ def test_press_controls_and_original_impression():
     # A solid stroke isolates both registration fringes from the paper.
     frame = Image.new('L', (1280, 128), 'white')
     ImageDraw.Draw(frame).rectangle((635, 0, 645, 127), fill=0)
-    original = np.asarray(newsprint.process(frame, style='original'))
+    original = np.asarray(newsprint.process(frame, style='original', paper_tone='warm'))
     # Reference measurements from the original release. Allow rounding across
     # OpenCV builds instead of pinning the exact bytes of the noise field.
     np.testing.assert_allclose(original[:, :500].mean((0, 1)), [243, 234, 222], atol=1)
     np.testing.assert_allclose(original[:, [634, 646]].mean(0),
                                [[124, 170, 168], [208, 170, 113]], atol=3)
     assert np.array_equal(original, np.asarray(newsprint.process(
-        frame, style='original', grain=0, bleed=200)))
+        frame, style='original', paper_tone='warm', grain=0, bleed=200)))
+    stock = np.asarray(newsprint.process(frame, style='stock', paper_tone='warm', saturation=135))
+    np.testing.assert_allclose(stock[:, [634, 646]].mean(0),
+                               [[201, 156, 82], [112, 179, 171]], atol=3)
 
-    press = np.asarray(newsprint.process(frame))
-    smooth = np.asarray(newsprint.process(frame, grain=0))
-    registered = np.asarray(newsprint.process(frame, bleed=0))
+    press = np.asarray(newsprint.process(frame, style='press', paper_tone='warm'))
+    smooth = np.asarray(newsprint.process(frame, style='press', paper_tone='warm', grain=0))
+    registered = np.asarray(newsprint.process(frame, style='press', paper_tone='warm', bleed=0))
     paper = np.s_[:, :500, 1]
     assert press[paper].std() > original[paper].std()
     assert smooth[paper].std() < press[paper].std()
@@ -147,7 +149,8 @@ def test_filter_changes_refresh_cached_summary(tmp_path):
                         summary_grid_width=64, newsprint=True).model_copy(update={'canvas_width': 432})
     root = pipeline.create_run(tmp_path/'exports', settings)
     previous = pipeline.process(source, root, settings, store)
-    for change in ({'paper_seed': 38}, {'saturation': 170}, {'paper_grain': 160}, {'color_bleed': 0}, {'dither': 'ordered'},
+    for change in ({'paper_seed': 38}, {'paper_tone': 'warm'}, {'newsprint_style': 'daily'},
+                   {'newsprint_style': 'fine'}, {'saturation': 170}, {'paper_grain': 160}, {'color_bleed': 0}, {'dither': 'ordered'},
                    {'newsprint_style': 'original'}):
         settings = settings.model_copy(update=change)
         updated = pipeline.process(source, root, settings, store)
@@ -155,7 +158,7 @@ def test_filter_changes_refresh_cached_summary(tmp_path):
         previous = updated
 
 
-def test_scanned_stock_varies_between_runs_and_saturation_controls_color():
+def test_sunday_grain_varies_between_runs_and_saturation_controls_color():
     frame = strip()
     first = np.asarray(newsprint.process(frame, paper_seed=14))
     assert np.array_equal(first, np.asarray(newsprint.process(frame, paper_seed=14)))
@@ -165,3 +168,38 @@ def test_scanned_stock_varies_between_runs_and_saturation_controls_color():
     assert np.array_equal(gray.min(2), gray.max(2))
     vivid = np.asarray(newsprint.process(frame, paper_seed=14, saturation=200))
     assert np.ptp(vivid, axis=2).mean() > np.ptp(first, axis=2).mean()
+
+
+@pytest.mark.parametrize('style', ['sunday', 'fine', 'daily', 'stock', 'press', 'original'])
+def test_neutral_paper_limits_color_to_bleeding_edges(style):
+    frame = Image.new('L', (1280, 128), 'white')
+    ImageDraw.Draw(frame).rectangle((500, 0, 780, 127), fill=0)
+    vivid = np.asarray(newsprint.process(frame, style=style, paper_tone='neutral', saturation=300))
+    assert not np.ptp(vivid[:, :450], axis=2).any()
+    assert not np.ptp(vivid[:, 550:730], axis=2).any()
+    assert np.ptp(vivid[:, 480:520], axis=2).max() > 20
+    muted = np.asarray(newsprint.process(frame, style=style, paper_tone='neutral', saturation=0))
+    assert not np.ptp(muted, axis=2).any()
+    if style != 'original':
+        aligned = np.asarray(newsprint.process(frame, style=style, paper_tone='neutral', bleed=0))
+        assert not np.ptp(aligned, axis=2).any()
+
+
+@pytest.mark.parametrize('style', ['sunday', 'fine', 'daily'])
+def test_new_warm_paper_keeps_its_tone_when_boosting_bleed(style):
+    frame = strip()
+    normal = np.asarray(newsprint.process(frame, style=style, paper_tone='warm'))
+    boosted = np.asarray(newsprint.process(frame, style=style, paper_tone='warm', saturation=250))
+    assert normal[:20, :, 0].mean() > normal[:20, :, 2].mean()
+    assert np.array_equal(normal[:20], boosted[:20])
+    assert not np.array_equal(normal, boosted)
+
+
+def test_old_preferences_move_once_to_sunday_and_allow_reselecting_older_grains(tmp_path):
+    store = Store(tmp_path)
+    store.settings_path.write_text('{"newsprint_style":"stock","paper_grain":127}')
+    settings = store.settings()
+    assert (settings.newsprint_style, settings.paper_tone, settings.paper_grain) == ('sunday', 'neutral', 127)
+    store.save({'newsprint_style': 'stock', 'paper_tone': 'warm'})
+    assert store.settings().newsprint_style == 'stock'
+    assert store.settings().paper_tone == 'warm'

@@ -114,7 +114,8 @@ def finish_slide(frame, settings, stylized):
     if stylized and settings.newsprint:
         return newsprint.process(frame, style=settings.newsprint_style,
                                  grain=settings.paper_grain, bleed=settings.color_bleed,
-                                 saturation=settings.saturation, paper_seed=settings.paper_seed)
+                                 saturation=settings.saturation, paper_seed=settings.paper_seed,
+                                 paper_tone=settings.paper_tone)
     return frame
 
 def panel_canvas(piece, settings, stylized=False):

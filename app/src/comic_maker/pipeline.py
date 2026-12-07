@@ -465,12 +465,19 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     effects = {}
     if settings.pixel_grid and settings.dither != 'none':
         effects['dither'] = settings.dither
-    if settings.newsprint and settings.newsprint_style == 'press':
-        effects['press-2'] = [settings.paper_grain, settings.color_bleed]
-    if settings.newsprint and settings.newsprint_style == 'stock':
-        effects['stock-1'] = [settings.paper_grain, settings.color_bleed, settings.paper_seed]
-    if settings.newsprint and settings.saturation != 100:
-        effects['saturation'] = settings.saturation
+    if settings.newsprint:
+        if settings.newsprint_style == 'press':
+            effects['press-2'] = [settings.paper_grain, settings.color_bleed]
+        elif settings.newsprint_style == 'stock':
+            effects['stock-1'] = [settings.paper_grain, settings.color_bleed, settings.paper_seed]
+        elif settings.newsprint_style != 'original':
+            effects['comics-1'] = [settings.newsprint_style, settings.paper_grain,
+                                    settings.color_bleed, settings.paper_seed]
+        # Historical recipes always used warm paper.
+        if settings.paper_tone != 'warm':
+            effects['paper_tone'] = settings.paper_tone
+        if settings.saturation != 100:
+            effects['saturation'] = settings.saturation
     if effects:
         for phase in ('stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], effects])

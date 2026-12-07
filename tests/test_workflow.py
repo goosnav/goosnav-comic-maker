@@ -323,6 +323,10 @@ def test_interrupted_queue_recovers_without_creating_another_run(tmp_path):
 def test_old_batches_keep_the_original_impression():
     old = load_job(json.dumps({'settings': {'newsprint': True}}))
     assert Settings.model_validate(old['settings']).newsprint_style == 'original'
+    assert old['settings']['paper_tone'] == 'warm'
+    stock = load_job(json.dumps({'settings': {'newsprint': True, 'newsprint_style': 'stock'}}))
+    assert stock['settings']['newsprint_style'] == 'stock'
+    assert stock['settings']['paper_tone'] == 'warm'
     current = Settings(newsprint=True)
     assert load_job(json.dumps({'settings': current.model_dump()}))['settings'] == current.model_dump()
 

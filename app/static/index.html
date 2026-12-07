@@ -53,14 +53,29 @@
           <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
           <fieldset id="paper-options">
             <label for="newsprint-style">Finish</label>
-            <select id="newsprint-style"><option value="stock">Scanned newsprint</option><option value="press">Newspaper (previous)</option><option value="original">Original (subtle)</option></select>
+            <select id="newsprint-style">
+              <option value="sunday">Sunday comics</option>
+              <option value="fine">Fine print</option>
+              <option value="daily">Daily newsprint</option>
+              <optgroup label="Earlier finishes">
+                <option value="stock">Scanned newsprint</option>
+                <option value="press">Newspaper</option>
+                <option value="original">Original (subtle)</option>
+              </optgroup>
+            </select>
+            <p class="hint" id="paper-limit">Sized for 2160 × 2700 slides. Enlarging them also enlarges the paper fibers.</p>
+            <label for="paper-tone">Paper tone</label>
+            <select id="paper-tone">
+              <option value="neutral">Neutral (color bleed only)</option>
+              <option value="warm">Warm paper</option>
+            </select>
             <fieldset id="press-options">
               <label for="paper-grain">Paper grain <output id="grain-value" for="paper-grain"></output></label>
               <input id="paper-grain" type="range" min="0" max="200">
               <label for="color-bleed">Color bleed <output id="bleed-value" for="color-bleed"></output></label>
               <input id="color-bleed" type="range" min="0" max="200">
             </fieldset>
-            <label for="saturation">Saturation <output id="saturation-value" for="saturation"></output></label>
+            <label for="saturation"><span id="saturation-label">Bleed saturation</span> <output id="saturation-value" for="saturation"></output></label>
             <input id="saturation" type="range" min="0" max="300">
           </fieldset>
         </section>
