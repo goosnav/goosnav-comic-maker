@@ -1,8 +1,9 @@
 """Black-and-white grid processing adapted from Goosnav Red Sun core.py.
 
-Reduce once with Lanczos, snap to black or white, and leave enlargement to
-the carousel compositor. No dithering, sharpening, or median filtering.
+Reduce once with Lanczos, quantize to black or white, and leave enlargement
+to the carousel compositor. The original threshold remains the default.
 """
+import numpy as np
 from PIL import Image
 
 def otsu_threshold(gray):
@@ -24,9 +25,21 @@ def otsu_threshold(gray):
             best_variance, threshold = variance, i
     return threshold
 
-def process(image, grid_width=None):
+def process(image, grid_width=None, dither='none'):
     gray = image.convert('L')
     if grid_width and gray.width > grid_width:
         gray = gray.resize((grid_width, max(1, round(gray.height * grid_width / gray.width))), Image.Resampling.LANCZOS)
+    if dither == 'floyd':
+        return gray.convert('1', dither=Image.Dither.FLOYDSTEINBERG)
+    if dither == 'ordered':
+        # A repeating 4x4 Bayer screen. Process each phase as a strided view
+        # to avoid allocating a full-size threshold map for native grids.
+        screen = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+        pixels = np.asarray(gray)
+        dots = np.empty_like(pixels, dtype=bool)
+        for y, row in enumerate(screen):
+            for x, level in enumerate(row):
+                dots[y::4, x::4] = pixels[y::4, x::4] >= 16 * level + 8
+        return Image.fromarray(dots)
     threshold = otsu_threshold(gray)
     return gray.point(lambda p: 255 if p > threshold else 0, mode='1')

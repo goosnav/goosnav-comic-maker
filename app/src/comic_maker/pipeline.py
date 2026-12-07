@@ -190,6 +190,21 @@ def save_correction(source, store, identifier, values):
     atomic_json(store.root/'corrections.json', corrections)
     return saved
 
+def preview_frame(meta, values):
+    if meta.get('shared_frame') and values == meta['auto_boxes']:
+        return Box(**meta['shared_frame'])
+    return None
+
+def filter_preview(store, identifier, values, settings, summary=False):
+    """Render only the requested slide. Slider drafts never accumulate on disk."""
+    meta = preview_meta(store, identifier)
+    boxes = detection.validate_boxes(values, meta['size'])
+    with Image.open(store.root/'previews'/identifier/'page.png') as image:
+        if summary and (len(boxes) > 1 or 'stylized-summary' in export_phases(settings)):
+            slide, _ = imaging.summary_canvas(image, boxes, settings, True, preview_frame(meta, values))
+            return slide
+        return imaging.panel_canvas(imaging.crop_panel(image, boxes[0]), settings, True)
+
 def render_preview(store, identifier, values, settings, selected=0):
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
@@ -205,7 +220,7 @@ def render_preview(store, identifier, values, settings, selected=0):
             pixelated = settings.pixel_grid and not settings.newsprint
             slide = imaging.panel_canvas(piece, settings, True)
             imaging.save(imaging.thumbnail(slide, 1280 if settings.newsprint else 700, pixelated=pixelated), folder/'stylized.png')
-            frame = Box(**meta['shared_frame']) if meta.get('shared_frame') and values == meta['auto_boxes'] else None
+            frame = preview_frame(meta, values)
             phases = export_phases(settings)
             styled = bool(phases & {'stylized-carousel', 'stylized-summary'}) and (settings.newsprint or 'regular-carousel' not in phases)
             if len(boxes) == 1 and 'stylized-summary' not in phases:
@@ -445,6 +460,16 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     if settings.newsprint or not settings.pixel_grid:
         for phase in ('stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], settings.pixel_grid, settings.newsprint, 'press-1'])
+    # Preserve the original recipes for existing runs. Only active controls
+    # affect the rendered pixels and should trigger replacement of a carousel.
+    effects = {}
+    if settings.pixel_grid and settings.dither != 'none':
+        effects['dither'] = settings.dither
+    if settings.newsprint and settings.newsprint_style == 'press':
+        effects['press-2'] = [settings.paper_grain, settings.color_bleed]
+    if effects:
+        for phase in ('stylized-carousel', 'stylized-summary'):
+            recipes[phase] = fingerprint([recipes[phase], effects])
     # Invalidate only social stages whose ordering or summary pixels changed.
     if analysis.shared_frame or len(boxes) == 1:
         frame = analysis.shared_frame.as_dict() if analysis.shared_frame else None

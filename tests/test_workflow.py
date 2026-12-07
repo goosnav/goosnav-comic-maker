@@ -1,4 +1,5 @@
 from pathlib import Path
+from io import BytesIO
 import json
 import time
 import threading
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from comic_maker import imaging, pipeline, detection, red_sun
 from comic_maker.settings import Settings, Store
 from comic_maker.detector_base import Box
-from comic_maker.jobs import Jobs, Cancelled
+from comic_maker.jobs import Jobs, Cancelled, load_job
 from comic_maker.server import create_app
 
 
@@ -111,7 +112,7 @@ def test_red_sun_is_reused_exactly_and_has_no_gray(tmp_path):
 def test_panel_and_summary_grids_are_independent(monkeypatch):
     image=Image.new('1',(1600,1200),1);calls=[]
     original=red_sun.process
-    def record(image,grid):calls.append((image.size,grid));return original(image,grid)
+    def record(image,grid,dither):calls.append((image.size,grid));return original(image,grid,dither)
     monkeypatch.setattr(red_sun,'process',record)
     boxes=[Box(0,0,700,900),Box(800,0,700,900)]
     imaging.panel_canvas(imaging.crop_panel(image,boxes[0]),Settings(),True)
@@ -317,6 +318,38 @@ def test_interrupted_queue_recovers_without_creating_another_run(tmp_path):
     jobs.save(job);jobs.close();jobs=Jobs(store)
     assert wait_job(jobs,'interrupted')['status']=='complete'
     assert len(list((tmp_path/'out').glob('comic-maker-run-*')))==1;jobs.close()
+
+
+def test_old_batches_keep_the_original_impression():
+    old = load_job(json.dumps({'settings': {'newsprint': True}}))
+    assert Settings.model_validate(old['settings']).newsprint_style == 'original'
+    current = Settings(newsprint=True)
+    assert load_job(json.dumps({'settings': current.model_dump()}))['settings'] == current.model_dump()
+
+
+def test_filter_preview_renders_full_slides_without_saving_drafts(tmp_path):
+    source = tmp_path/'scan.png'
+    drawing(source)
+    store = Store(tmp_path/'state')
+    headers = {'x-session': 'test-session'}
+    with TestClient(create_app(store, 'test-session')) as client:
+        imported = client.post('/api/scan', headers=headers, json={'paths': [str(source)]}).json()['sources'][0]
+        meta = client.post('/api/preview', headers=headers, json={'id': imported['id']}).json()
+        before = set(store.root.rglob('*'))
+        body = {'preview': meta['id'], 'boxes': meta['boxes'], 'settings': {'newsprint': True, 'dither': 'ordered'}}
+        assert client.post('/api/preview/filter', json=body).status_code == 403
+        slides = []
+        for summary in (False, True):
+            response = client.post('/api/preview/filter', headers=headers, json={**body, 'summary': summary})
+            assert response.headers['content-type'] == 'image/png'
+            assert 'blob:' in response.headers['content-security-policy']
+            with Image.open(BytesIO(response.content)) as image:
+                assert image.size == (2160, 2700) and image.mode == 'RGB'
+            slides.append(response.content)
+        assert slides[0] != slides[1]
+        assert set(store.root.rglob('*')) == before
+        assert not store.settings().newsprint
+        assert client.post('/api/preview/filter', headers=headers, json={**body, 'boxes': []}).status_code == 400
 
 
 def test_http_correction_preview_regeneration_and_guards(tmp_path,monkeypatch):

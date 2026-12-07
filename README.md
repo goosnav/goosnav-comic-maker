@@ -55,13 +55,17 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 - **Print:** cleaned full page and comic-only crop, each as lossless PNG and TIFF. Both contain black ink and white paper at full source resolution. The crop encloses accepted panel boundaries with a small margin.
 - **DPI:** preserve source DPI, or use 600 when missing. Optional integer print enlargement increases DPI proportionally, preserving physical print size. It enlarges existing pixels; it cannot reconstruct missing scan detail.
 - **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
-- **Stylized carousel** uses the two switches next to **Export**. The app remembers both choices.
+- **Stylized carousel** uses the choices in **Filters** beside Export. Select a scan first to preview the first panel or summary. Click the lettering to see it at 100%, then drag to inspect nearby lines. **Save filters** remembers your choices for future batches. Cancel discards the draft.
 
-**Red Sun pixel grid** is on by default. It reduces each panel to 512 pixels across for individual slides and 1024 for summaries, then fits it with crisp black-and-white pixels. Change either width in Settings.
+**Newsprint** is off by default. For a scanned newspaper look, enable it, choose **Newspaper** and turn off the Red Sun grid. Start with both sliders at 100%.
 
-**Newsprint (experimental)** adds warm paper fibers, slightly uneven ink and fine cyan and gold edges to stylized panels and summaries. It leaves the drawing in dark ink without filling regions with color. For smooth hand-drawn lines, turn Newsprint on and Red Sun off. Enable both for textured pixel art. Open **Edit panels** and click **Stylized ↗** to inspect the finish before exporting.
+- **Paper grain** adjusts the fibers, flecks and uneven tone of the paper.
+- **Color bleed** adjusts how far the yellow and turquoise impressions drift from the dark ink. Set it to zero to remove the colored edges.
+- **Original (subtle)** reproduces the earlier fixed finish. Older newsprint batches retain that finish when retried.
 
-Newsprint is off by default. The texture repeats exactly on an unchanged export and increases PNG file sizes. Neither switch affects print files, regular slides, ads or extra slides.
+**Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering affects gray pixels left by grid reduction. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
+
+Filters affect only the drawn social panels and summaries. Print files, regular slides, ads and extra slides stay unchanged. Newsprint makes larger PNGs and repeats the same texture on unchanged exports.
 
 **Caption lines:** pick a .txt file on the main screen (remembered between launches). Each stylized carousel folder gets a `<carousel-folder-name>.txt` holding one randomly chosen non-blank line from it. Stylized folders are named `stylized-carousel-<date>_<time>-<NN>`; NN is the comic's position in the run. Leave the field blank to skip captions.
 
@@ -71,7 +75,7 @@ Newsprint is off by default. The texture repeats exactly on an unchanged export 
 
 `all-social-carousels` holds a complete copy of every stylized folder (slides, ad, caption) so you can drag them all at once.
 
-Occasional controls live in **Settings**: ink strength, dust removal, print enlargement, the two artwork grid widths, and filename filtering. Leave a grid width blank to keep native pixels before fitting. Print masters always use the full-resolution cleanup, independent of stylization.
+**Settings** contains ink strength, dust removal, print enlargement and filename filtering.
 
 Inputs are limited to 85 megapixels. Enlarged print outputs have a separate 200-megapixel limit. Oversized enlargement is rejected before a run starts. The supplied 6602 × 5088 scans support 2× print enlargement.
 

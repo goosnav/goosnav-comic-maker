@@ -5,10 +5,11 @@ import secrets
 import shutil
 import subprocess
 import sys
+from io import BytesIO
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from . import pipeline, imaging, __version__
@@ -72,7 +73,7 @@ def create_app(store=None,token=None):
         response.headers['Cache-Control']='no-store'
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
-        response.headers['Content-Security-Policy']="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+        response.headers['Content-Security-Policy']="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ValueError)
@@ -158,6 +159,15 @@ def create_app(store=None,token=None):
     def save_correction(identifier:str, body:dict):
         with jobs.image_lock:
             return pipeline.save_correction(jobs.source(identifier), store, body['preview'], body['boxes'])
+
+    @app.post('/api/preview/filter')
+    def filter_preview(body:dict):
+        settings = Settings.model_validate(body.get('settings', {}))
+        data = BytesIO()
+        with jobs.image_lock:
+            slide = pipeline.filter_preview(store, body['preview'], body['boxes'], settings, body.get('summary', False))
+            slide.save(data, format='PNG', compress_level=1)
+        return Response(data.getvalue(), media_type='image/png')
 
     @app.post('/api/preview/render')
     def render_preview(body:dict):

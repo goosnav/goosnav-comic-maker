@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__"><title>Goosnav Comic Maker</title><link rel="stylesheet" href="/static/style.css"><script src="/static/editor.js" defer></script><script src="/static/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__"><title>Goosnav Comic Maker</title><link rel="stylesheet" href="/static/style.css"><script src="/static/editor.js" defer></script><script src="/static/filters.js" defer></script><script src="/static/app.js" defer></script></head>
 <body data-page="__PAGE__">
 <header><a class="wordmark" href="/">GOOSNAV <span>COMIC MAKER</span></a><nav><a id="history-link" href="/history" target="_blank" rel="noopener">Export history</a><button id="settings-open">Settings</button><button id="quit">Quit</button></nav></header>
 <main>
@@ -10,10 +10,9 @@
 <div class="selection-heading"><span id="source-count">No comics selected</span><button id="select-all" class="text-button">Select all</button><button id="clear-sources" class="text-button">Clear</button></div><div id="sources"><p class="empty">Choose your scans to begin.</p></div>
 <div class="destination"><label for="output">Save to</label><input id="output" spellcheck="false"><button id="choose-output">Choose destination</button><button id="process" class="primary" disabled>Process comics</button></div>
 <div class="destination"><label for="export-mode">Export</label><select id="export-mode"><option value="full">Full — all exports and per-comic folders</option><option value="batch">Batch — collection folders only</option><option value="minimal">Minimal — carousels + filtered pages</option><option value="single">Single folder</option></select><label for="single-output" id="single-output-label" hidden>Folder</label><select id="single-output" hidden><option value="all-full-size-pages">Full-size filtered pages</option><option value="all-social-carousels">Social carousel folders</option><option value="all-social-summaries">Summary slides only (4:5)</option><option value="all-book-prints">Book print crops</option><option value="all-processed-pages">Print-ready pages (PNG + TIFF)</option><option value="all-social">Social images (flat folder)</option></select>
-  <div id="slide-effects" role="group" aria-label="Stylized slides">
-    <strong>Stylized slides</strong>
-    <label class="check"><input id="pixel-grid" type="checkbox" checked>Red Sun pixel grid</label>
-    <label class="check"><input id="newsprint" type="checkbox">Newsprint (experimental)</label>
+  <div id="slide-effects">
+    <button id="filters-open" aria-haspopup="dialog">Filters</button>
+    <span id="filter-summary"></span>
   </div>
 </div>
 <div class="destination" id="caption-options"><label for="lines">Caption lines</label><input id="lines" spellcheck="false" placeholder="Optional .txt file; one random line is saved with each stylized carousel"><button id="choose-lines">Choose .txt file</button></div>
@@ -40,7 +39,59 @@
 </main>
 <dialog id="settings-dialog"><form id="settings-form"><div class="dialog-heading"><h2>Settings</h2><button type="button" data-close="settings-dialog" aria-label="Close settings">×</button></div>
 <div class="settings-grid"><section><h3>Scan cleanup</h3><label for="ink-strength">Ink strength <output id="ink-value">50</output></label><input id="ink-strength" type="range" min="0" max="100" value="50"><p class="hint">Higher values retain fainter pencil strokes.</p><label for="cleanup">Dust removal <output id="cleanup-value">20</output></label><input id="cleanup" type="range" min="0" max="100" value="20"><label for="master-scale">Print enlargement</label><select id="master-scale"><option value="1">Native resolution</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select><p class="hint">Native resolution retains all scan detail. Enlargement keeps the same print size.</p></section>
-<section><h3>Social slides</h3><label for="panel-grid">Panel artwork grid width</label><input id="panel-grid" type="number" min="16" max="16384" value="512" placeholder="Native"><label for="summary-grid">Summary artwork grid width</label><input id="summary-grid" type="number" min="16" max="16384" value="1024" placeholder="Native"><p class="hint">These widths apply when the Red Sun pixel grid is on. Lower widths create larger pixel blocks. Leave blank to retain source pixels.</p><label for="pattern">Filename filter</label><input id="pattern" value="*" placeholder="*raw*"></section></div><div class="dialog-footer"><button type="submit" class="primary">Save settings</button></div></form></dialog>
+<section><h3>Files</h3><label for="pattern">Filename filter</label><input id="pattern" value="*" placeholder="*raw*"></section></div><div class="dialog-footer"><button type="submit" class="primary">Save settings</button></div></form></dialog>
+<dialog id="filters-dialog" aria-labelledby="filters-title">
+  <form id="filters-form">
+    <div class="dialog-heading">
+      <div><h2 id="filters-title">Filters</h2><p>Applies to stylized panels and summaries.</p></div>
+      <button type="button" data-close="filters-dialog" aria-label="Close filters">×</button>
+    </div>
+    <div class="filter-layout">
+      <div class="filter-controls">
+        <section>
+          <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
+          <fieldset id="paper-options">
+            <label for="newsprint-style">Finish</label>
+            <select id="newsprint-style"><option value="press">Newspaper</option><option value="original">Original (subtle)</option></select>
+            <fieldset id="press-options">
+              <label for="paper-grain">Paper grain <output id="grain-value" for="paper-grain"></output></label>
+              <input id="paper-grain" type="range" min="0" max="200">
+              <label for="color-bleed">Color bleed <output id="bleed-value" for="color-bleed"></output></label>
+              <input id="color-bleed" type="range" min="0" max="200">
+            </fieldset>
+          </fieldset>
+        </section>
+        <section>
+          <label class="check"><input id="pixel-grid" type="checkbox">Red Sun pixel grid</label>
+          <fieldset id="grid-options">
+            <div class="grid-widths">
+              <label>Panel width (px)<input id="panel-grid" type="number" min="16" max="16384" placeholder="Native"></label>
+              <label>Summary width (px)<input id="summary-grid" type="number" min="16" max="16384" placeholder="Native"></label>
+            </div>
+            <p class="hint">Lower widths give larger pixels. Leave blank for native size.</p>
+            <label for="dither">Dithering</label>
+            <select id="dither"><option value="none">None</option><option value="ordered">Ordered</option><option value="floyd">Floyd–Steinberg</option></select>
+          </fieldset>
+        </section>
+      </div>
+      <section class="filter-proof" aria-label="Filter preview">
+        <div class="filter-tools">
+          <select id="filter-view" aria-label="Preview slide"><option value="panel">First panel</option><option value="summary">Summary</option></select>
+          <button id="filter-zoom" type="button" disabled>100%</button>
+        </div>
+        <div id="filter-window" tabindex="0" aria-label="Slide preview">
+          <img id="filter-preview" alt="Filtered comic" draggable="false" hidden>
+        </div>
+        <p id="filter-status" class="hint" role="status"></p>
+      </section>
+    </div>
+    <div class="dialog-footer">
+      <span id="filter-error" class="error" role="alert"></span>
+      <button id="filters-cancel" type="button" data-close="filters-dialog">Cancel</button>
+      <button id="filters-save" type="submit" class="primary">Save filters</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="editor-dialog" class="editor-dialog" aria-label="Panel editor"><div class="dialog-heading"><div><h2 id="editor-name">Edit panels</h2><p id="editor-status" role="status"></p></div><button id="editor-close" aria-label="Close panel editor">×</button></div>
 <div class="editor-toolbar"><button id="select-tool" aria-pressed="true">Select</button><button id="add-tool" aria-pressed="false">Add panel</button><button id="pan-tool" aria-pressed="false">Pan</button><span class="divider"></span><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Zoom in">+</button><button id="fit-page">Fit</button><button id="native-size">100%</button><button id="fit-panel">Zoom to panel</button><span class="divider"></span><button id="undo">Undo</button><button id="redo">Redo</button><select id="editor-view" aria-label="Editor image"><option value="page.png">Cleaned scan</option><option value="source.png">Original scan</option></select></div>
 <div class="editor-workspace"><div id="editor-viewport" tabindex="0" aria-label="Comic canvas"><div id="editor-stage"><img id="editor-image" alt="Comic being edited" draggable="false"><svg id="editor-overlay" aria-label="Panel crop boundaries"></svg></div></div><section class="editor-summary" aria-label="Summary preview">

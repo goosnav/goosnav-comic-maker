@@ -110,10 +110,16 @@ def resize_piece(piece, size, stylized=False):
     size = tuple(max(1, round(v)) for v in size)
     return piece.resize(size, Image.Resampling.NEAREST if stylized else Image.Resampling.LANCZOS)
 
+def finish_slide(frame, settings, stylized):
+    if stylized and settings.newsprint:
+        return newsprint.process(frame, style=settings.newsprint_style,
+                                 grain=settings.paper_grain, bleed=settings.color_bleed)
+    return frame
+
 def panel_canvas(piece, settings, stylized=False):
     pixelated = stylized and settings.pixel_grid
     if pixelated:
-        piece = red_sun.process(piece, settings.panel_grid_width)
+        piece = red_sun.process(piece, settings.panel_grid_width, settings.dither)
     else:
         piece = piece.convert('L')
     width, height = settings.canvas_width, settings.canvas_width * 5 // 4
@@ -121,7 +127,7 @@ def panel_canvas(piece, settings, stylized=False):
     scale = min(width * .95 / piece.width, height * .95 / piece.height)
     piece = resize_piece(piece, (piece.width * scale, piece.height * scale), pixelated)
     frame.paste(piece, ((width-piece.width)//2, (height-piece.height)//2))
-    return newsprint.process(frame) if stylized and settings.newsprint else frame
+    return finish_slide(frame, settings, stylized)
 
 def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
     if shared_frame is not None and len(boxes) > 1:
@@ -136,12 +142,10 @@ def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
     factor = width / 1080
     for box, (x,y,w,h) in zip(boxes, placements):
         piece = crop_panel(art, box)
-        piece = red_sun.process(piece, settings.summary_grid_width) if pixelated else piece.convert('L')
+        piece = red_sun.process(piece, settings.summary_grid_width, settings.dither) if pixelated else piece.convert('L')
         piece = resize_piece(piece, (w * factor, h * factor), pixelated)
         frame.paste(piece, (round(x*factor), round(y*factor)))
-    if stylized and settings.newsprint:
-        frame = newsprint.process(frame)
-    return frame, layout
+    return finish_slide(frame, settings, stylized), layout
 
 def thumbnail(img, edge=1400, pixelated=False):
     thumb = img.copy().convert('RGB')

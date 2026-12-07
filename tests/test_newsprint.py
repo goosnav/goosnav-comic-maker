@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from comic_maker import imaging, pipeline, red_sun
+from comic_maker import imaging, newsprint, pipeline, red_sun
 from comic_maker.settings import Settings, Store
 
 
@@ -93,3 +93,63 @@ def test_summary_only_and_editor_use_the_same_newsprint(tmp_path, monkeypatch):
         assert np.array_equal(np.asarray(exported), np.asarray(shown))
     with Image.open(folder/'stylized.png') as image:
         assert image.getcolors(256) is None
+
+
+def test_press_controls_and_original_impression():
+    # A solid stroke isolates both registration fringes from the paper.
+    frame = Image.new('L', (1280, 128), 'white')
+    ImageDraw.Draw(frame).rectangle((635, 0, 645, 127), fill=0)
+    original = np.asarray(newsprint.process(frame, style='original'))
+    # Reference measurements from the original release. Allow rounding across
+    # OpenCV builds instead of pinning the exact bytes of the noise field.
+    np.testing.assert_allclose(original[:, :500].mean((0, 1)), [243, 234, 222], atol=1)
+    np.testing.assert_allclose(original[:, [634, 646]].mean(0),
+                               [[124, 170, 168], [208, 170, 113]], atol=3)
+    assert np.array_equal(original, np.asarray(newsprint.process(
+        frame, style='original', grain=0, bleed=200)))
+
+    press = np.asarray(newsprint.process(frame))
+    smooth = np.asarray(newsprint.process(frame, grain=0))
+    registered = np.asarray(newsprint.process(frame, bleed=0))
+    paper = np.s_[:, :500, 1]
+    assert press[paper].std() > original[paper].std()
+    assert smooth[paper].std() < press[paper].std()
+    assert np.array_equal(registered[paper], press[paper])
+    # The close-up has yellow to the left and cyan to the right of the ink.
+    # Measure the average stripe to avoid treating isolated pores as color.
+    def fringes(pixels):
+        stripe = pixels.mean(0)
+        return ((stripe[620:635, 0] - stripe[620:635, 2]).max(),
+                (stripe[646:661, 1] - stripe[646:661, 0]).max())
+
+    assert all(a > b + 10 for a, b in zip(fringes(press), fringes(registered)))
+
+
+def test_grid_dithering_is_optional_and_keeps_binary_slides():
+    ramp = Image.fromarray(np.tile(np.arange(256, dtype=np.uint8), (64, 1)))
+    settings = Settings(panel_grid_width=64).model_copy(update={'canvas_width': 128})
+    baseline = imaging.panel_canvas(ramp, settings, True)
+    results = []
+    for method in ('none', 'ordered', 'floyd'):
+        changed = settings.model_copy(update={'dither': method})
+        slide = imaging.panel_canvas(ramp, changed, True)
+        assert slide.mode == '1'
+        results.append(slide.tobytes())
+    assert results[0] == baseline.tobytes()
+    assert len(set(results)) == 3
+
+
+def test_filter_changes_refresh_cached_summary(tmp_path):
+    source = tmp_path/'strip.png'
+    strip().save(source)
+    store = Store(tmp_path/'state')
+    settings = Settings(export_mode='single', single_output='all-social-summaries',
+                        summary_grid_width=64, newsprint=True).model_copy(update={'canvas_width': 432})
+    root = pipeline.create_run(tmp_path/'exports', settings)
+    previous = pipeline.process(source, root, settings, store)
+    for change in ({'paper_grain': 160}, {'color_bleed': 0}, {'dither': 'ordered'},
+                   {'newsprint_style': 'original'}):
+        settings = settings.model_copy(update=change)
+        updated = pipeline.process(source, root, settings, store)
+        assert updated['files'] != previous['files'], change
+        previous = updated

@@ -14,7 +14,11 @@ class Settings(BaseModel):
     master_scale: int = Field(1, ge=1, le=4)
     canvas_width: Literal[2160] = 2160
     pixel_grid: bool = True
+    dither: Literal['none', 'ordered', 'floyd'] = 'none'
     newsprint: bool = False
+    newsprint_style: Literal['press', 'original'] = 'press'
+    paper_grain: int = Field(100, ge=0, le=200)
+    color_bleed: int = Field(100, ge=0, le=200)
     panel_grid_width: int | None = Field(512, ge=16, le=16384)
     summary_grid_width: int | None = Field(1024, ge=16, le=16384)
     layout: Literal['auto', 'as-drawn', 'stack', 'grid', 'one-over-two'] = 'auto'

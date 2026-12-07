@@ -15,6 +15,14 @@ from .settings import Settings, atomic_json
 class Cancelled(Exception):
     pass
 
+def load_job(data):
+    job = json.loads(data)
+    # Retrying or editing an old batch must preserve its original impression.
+    settings = job.get('settings') or {}
+    if settings.get('newsprint'):
+        settings.setdefault('newsprint_style', 'original')
+    return job
+
 class Jobs:
     def __init__(self,store):
         self.store=store
@@ -82,12 +90,12 @@ class Jobs:
         with self.lock:
             row=self.db.execute('SELECT data FROM jobs WHERE id=?',(identifier,)).fetchone()
         if not row: raise ValueError('Batch not found')
-        return json.loads(row[0])
+        return load_job(row[0])
 
     def list(self):
         with self.lock:
             rows=self.db.execute('SELECT data FROM jobs ORDER BY rowid DESC LIMIT 100').fetchall()
-        return sorted([json.loads(r[0]) for r in rows],key=lambda j:j['created'],reverse=True)
+        return sorted([load_job(r[0]) for r in rows],key=lambda j:j['created'],reverse=True)
 
     def register(self,paths):
         result=[]

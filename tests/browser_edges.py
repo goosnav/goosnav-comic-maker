@@ -123,7 +123,44 @@ def editor_checks(page, url, source):
     page.locator('#editor-cancel').click()
     edit.click()
     expect(page.locator('#box-w')).to_have_value(str(changed_width))
+    page.locator('#editor-cancel').click()
     assert not errors, errors
+
+
+def filter_checks(page):
+    open_filters = page.locator('#filters-open')
+    preview = page.locator('#filter-preview')
+    open_filters.click()
+    expect(preview).to_have_attribute('src', re.compile('.+'), timeout=20000)
+    first = preview.get_attribute('src')
+    page.locator('#newsprint').check()
+    expect(preview).not_to_have_attribute('src', first, timeout=20000)
+    expect(preview).to_have_attribute('src', re.compile('.+'), timeout=20000)
+    preview.evaluate('el => el.decode()')
+    zoom = page.locator('#filter-zoom')
+    zoom.click()
+    assert preview.evaluate('el => el.clientWidth === el.naturalWidth && el.naturalWidth === 2160')
+    assert page.locator('#filters-dialog').evaluate('el => el.scrollWidth <= el.clientWidth + 2')
+    zoom.click()
+    panel = preview.get_attribute('src')
+    page.locator('#filter-view').select_option('summary')
+    expect(preview).not_to_have_attribute('src', panel, timeout=20000)
+    preview.evaluate('el => el.decode()')
+    page.locator('#filters-cancel').click()
+    open_filters.click()
+    expect(page.locator('#newsprint')).not_to_be_checked()
+    page.locator('#newsprint').check()
+    page.locator('#paper-grain').press('End')
+    page.locator('#dither').select_option('ordered')
+    page.locator('#filters-save').click()
+    expect(page.locator('#filters-dialog')).to_be_hidden()
+    page.reload()
+    expect(page.locator('#sources [data-edit]')).to_be_visible()
+    open_filters.click()
+    expect(page.locator('#newsprint')).to_be_checked()
+    expect(page.locator('#paper-grain')).to_have_value('200')
+    expect(page.locator('#dither')).to_have_value('ordered')
+    page.keyboard.press('Escape')
 
 
 def main():
@@ -153,6 +190,7 @@ def main():
                         assert server.started
                         page = browser.new_page(viewport={'width': w, 'height': h})
                         editor_checks(page, f'http://127.0.0.1:{sock.getsockname()[1]}', source)
+                        filter_checks(page)
                         page.close()
                         print(f'Passed at {w} × {h}')
                     finally:

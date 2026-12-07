@@ -81,6 +81,33 @@ header nav a{align-self:center;font-size:13px;color:var(--muted);text-underline-
 #slide-effects {display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px}
 #slide-effects input {flex:none}
 #enlarge-stylized {display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;font-size:12px}
-#enlarge-stylized span {text-decoration:underline;text-underline-offset:2px}
+#enlarge-stylized span {display:block;text-decoration:underline;text-underline-offset:2px}
 #slide-preview {width:fit-content}
 #large-slide {display:block;width:min(700px,78vw,58vh);height:auto}
+
+#filter-summary {color:var(--muted)}
+#filters-dialog {width:min(880px,94vw)}
+.filter-layout {display:grid;grid-template-columns:minmax(240px, .84fr) minmax(0,1.16fr);gap:28px}
+.filter-controls section+section {border-top:1px solid var(--rule);margin-top:18px;padding-top:18px}
+.filter-controls .check {font-size:16px;font-weight:bold}
+.filter-controls .check input {margin:0}
+.filter-controls fieldset {border:0;padding:0;margin:0;min-width:0}
+.filter-controls fieldset label {display:block;margin-top:12px}
+.filter-controls fieldset input,.filter-controls select {width:100%;margin:4px 0 0;font-size:14px}
+.filter-controls output {font-variant-numeric:tabular-nums}
+.grid-widths {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.filter-proof {min-width:0}
+.filter-tools {display:flex;justify-content:space-between;margin-bottom:8px}
+.filter-tools>* {font-size:14px;padding:6px 10px}
+#filter-window {height:clamp(300px,50vh,480px);overflow:auto;overscroll-behavior:contain;background:var(--desk);border:1px solid var(--rule)}
+#filter-preview {display:block;width:auto;height:auto;max-height:100%;max-width:100%;margin:auto;cursor:zoom-in;user-select:none}
+#filter-window.detail img {max-height:none;max-width:none;cursor:grab}
+#filter-window.detail img:active {cursor:grabbing}
+#filter-status {overflow-wrap:anywhere}
+#filters-dialog .dialog-footer {gap:8px;align-items:center}
+#filter-error {margin-right:auto;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:660px) {
+  #filters-dialog {padding:16px}
+  .filter-layout {grid-template-columns:minmax(0,1fr);gap:20px}
+  #filter-window {height:32vh}
+}
