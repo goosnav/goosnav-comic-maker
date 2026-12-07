@@ -16,7 +16,9 @@ class Settings(BaseModel):
     pixel_grid: bool = True
     dither: Literal['none', 'ordered', 'floyd'] = 'none'
     newsprint: bool = False
-    newsprint_style: Literal['press', 'original'] = 'press'
+    newsprint_style: Literal['stock', 'press', 'original'] = 'stock'
+    saturation: int = Field(100, ge=0, le=300)
+    paper_seed: int = Field(0, ge=0, le=4294967295)
     paper_grain: int = Field(100, ge=0, le=200)
     color_bleed: int = Field(100, ge=0, le=200)
     panel_grid_width: int | None = Field(512, ge=16, le=16384)
@@ -78,6 +80,8 @@ class Store:
             values = self.read('settings.json', {})
             if values.get('canvas_width') != 2160:
                 values = {**values, 'canvas_width': 2160}
+            if values.get('newsprint_style') == 'press' and 'saturation' not in values:
+                values['newsprint_style'] = 'stock'
             return Settings.model_validate(values)
         except ValidationError:
             return Settings()

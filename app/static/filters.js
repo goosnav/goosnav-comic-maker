@@ -1,10 +1,8 @@
 'use strict';
 
 function showFilterSummary(values) {
-  const names = [];
-  if (values.pixel_grid ?? true) names.push('Red Sun');
-  if (values.newsprint) names.push(values.newsprint_style === 'original' ? 'Original newsprint' : 'Newspaper');
-  $('filter-summary').textContent = names.join(' + ') || 'No filters';
+  $('quick-newsprint').checked = !!values.newsprint;
+  $('quick-grid').checked = values.pixel_grid ?? true;
 }
 
 function setupFilters() {
@@ -12,6 +10,24 @@ function setupFilters() {
   const viewport = $('filter-window'), image = $('filter-preview'), zoom = $('filter-zoom');
   const status = $('filter-status'), view = $('filter-view');
   let session, timer, currentUrl, drag;
+
+  for (const [id, key] of [['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid']]) {
+    $(id).onchange = act(async () => {
+      const value = $(id).checked;
+      const controls = [$('quick-newsprint'), $('quick-grid'), $('filters-open')];
+      controls.forEach(control => control.disabled = true);
+      state.settings[key] = value;
+      try {
+        await api('/api/settings', {[key]:value}, {keepalive:true});
+      } catch (error) {
+        state.settings[key] = !value;
+        showFilterSummary(state.settings);
+        throw error;
+      } finally {
+        controls.forEach(control => control.disabled = false);
+      }
+    });
+  }
 
   function draft() {
     return {
@@ -21,6 +37,7 @@ function setupFilters() {
       dither: $('dither').value,
       newsprint: $('newsprint').checked,
       newsprint_style: $('newsprint-style').value,
+      saturation: $('saturation').valueAsNumber,
       paper_grain: $('paper-grain').valueAsNumber,
       color_bleed: $('color-bleed').valueAsNumber
     };
@@ -94,9 +111,10 @@ function setupFilters() {
   function update() {
     for (const [id, enabled] of [
       ['paper-options', $('newsprint').checked],
-      ['press-options', $('newsprint-style').value === 'press'],
+      ['press-options', $('newsprint-style').value !== 'original'],
       ['grid-options', $('pixel-grid').checked]
     ]) $(id).hidden = $(id).disabled = !enabled;
+    $('saturation-value').value = $('saturation').value + '%';
     $('grain-value').value = $('paper-grain').value + '%';
     $('bleed-value').value = $('color-bleed').value + '%';
     clearTimeout(timer);
@@ -119,7 +137,8 @@ function setupFilters() {
     $('summary-grid').value = v.summary_grid_width ?? '';
     $('dither').value = v.dither ?? 'none';
     $('newsprint').checked = !!v.newsprint;
-    $('newsprint-style').value = v.newsprint_style ?? 'press';
+    $('newsprint-style').value = v.newsprint_style ?? 'stock';
+    $('saturation').value = v.saturation ?? 100;
     $('paper-grain').value = v.paper_grain ?? 100;
     $('color-bleed').value = v.color_bleed ?? 100;
     const source = state.sources.find(item => state.selected.has(item.id));

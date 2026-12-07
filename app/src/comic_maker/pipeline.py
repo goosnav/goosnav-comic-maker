@@ -467,6 +467,10 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         effects['dither'] = settings.dither
     if settings.newsprint and settings.newsprint_style == 'press':
         effects['press-2'] = [settings.paper_grain, settings.color_bleed]
+    if settings.newsprint and settings.newsprint_style == 'stock':
+        effects['stock-1'] = [settings.paper_grain, settings.color_bleed, settings.paper_seed]
+    if settings.newsprint and settings.saturation != 100:
+        effects['saturation'] = settings.saturation
     if effects:
         for phase in ('stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], effects])

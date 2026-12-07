@@ -1,12 +1,41 @@
 """Simulate a scanned newspaper impression on the finished social slide."""
 import hashlib
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 
-def process(frame: Image.Image, style='press', grain=100, bleed=100) -> Image.Image:
+@lru_cache(maxsize=1)
+def _stock():
+    with Image.open(Path(__file__).with_name('newsprint-stock.jpg')) as image:
+        return np.asarray(image)
+
+
+def _impression(shape, rng):
+    # Sample one continuous sheet across the entire slide, including gutters.
+    stock = np.rot90(_stock(), int(rng.integers(4)))
+    if rng.integers(2):
+        stock = np.fliplr(stock)
+    h, w = shape
+    factor = rng.uniform(.74, .95) * min(stock.shape) / max(h, w)
+    rows, cols = max(1, round(h * factor)), max(1, round(w * factor))
+    y = rng.integers(stock.shape[0] - rows + 1)
+    x = rng.integers(stock.shape[1] - cols + 1)
+    patch = stock[y:y + rows, x:x + cols]
+    return (cv2.resize(patch, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32) - 145) / 30
+
+
+def process(frame: Image.Image, style='stock', grain=100, bleed=100, saturation=100, paper_seed=0) -> Image.Image:
+    slide = _render(frame, style, grain, bleed, paper_seed)
+    if saturation == 100:
+        return slide
+    return ImageEnhance.Color(slide).enhance(saturation / 100)
+
+
+def _render(frame, style, grain, bleed, paper_seed):
     """Render at export resolution so the paper continues across panel gutters."""
     gray = np.asarray(frame.convert('L'))
     height, width = gray.shape
@@ -22,6 +51,10 @@ def process(frame: Image.Image, style='press', grain=100, bleed=100) -> Image.Im
         samples = rng.standard_normal(shape, dtype=np.float32)
         return cv2.resize(samples, (width, height), interpolation=cv2.INTER_CUBIC)
 
+    if style == 'stock':
+        stock_rng = np.random.default_rng([int.from_bytes(seed, 'little'), paper_seed])
+        stock = _impression(gray.shape, stock_rng)
+        return _press(gray, scale, rng, field, grain / 100, bleed / 100, stock)
     if style == 'press':
         return _press(gray, scale, rng, field, grain / 100, bleed / 100)
     if style != 'original':
@@ -62,7 +95,7 @@ def process(frame: Image.Image, style='press', grain=100, bleed=100) -> Image.Im
     return Image.fromarray(result)
 
 
-def _press(gray, scale, rng, field, grain, bleed):
+def _press(gray, scale, rng, field, grain, bleed, stock=None):
     # Several sizes of paper pulp remain visible after a phone-sized reduction.
     # Sparse dark pits have softer shoulders than uniform salt-and-pepper noise.
     h, w = gray.shape
@@ -71,6 +104,10 @@ def _press(gray, scale, rng, field, grain, bleed):
     paper = 12 * fiber + 8 * pulp + 4 * field(15, 19)
     paper += 6 * rng.standard_normal(gray.shape, dtype=np.float32)
     paper -= 34 * np.maximum(fiber + .45 * pulp - 2.05, 0) ** 2
+    if stock is not None:
+        # The same fibers interrupt ink coverage and shade the exposed sheet.
+        paper = 18 * stock + .29 * paper
+        fiber = .7 * stock + .3 * fiber
     paper *= grain
     tint = grain * (3 * field(2, 3) + 2 * field(9, 11))
 

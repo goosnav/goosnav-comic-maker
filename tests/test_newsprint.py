@@ -147,9 +147,21 @@ def test_filter_changes_refresh_cached_summary(tmp_path):
                         summary_grid_width=64, newsprint=True).model_copy(update={'canvas_width': 432})
     root = pipeline.create_run(tmp_path/'exports', settings)
     previous = pipeline.process(source, root, settings, store)
-    for change in ({'paper_grain': 160}, {'color_bleed': 0}, {'dither': 'ordered'},
+    for change in ({'paper_seed': 38}, {'saturation': 170}, {'paper_grain': 160}, {'color_bleed': 0}, {'dither': 'ordered'},
                    {'newsprint_style': 'original'}):
         settings = settings.model_copy(update=change)
         updated = pipeline.process(source, root, settings, store)
         assert updated['files'] != previous['files'], change
         previous = updated
+
+
+def test_scanned_stock_varies_between_runs_and_saturation_controls_color():
+    frame = strip()
+    first = np.asarray(newsprint.process(frame, paper_seed=14))
+    assert np.array_equal(first, np.asarray(newsprint.process(frame, paper_seed=14)))
+    other = np.asarray(newsprint.process(frame, paper_seed=15))
+    assert not np.array_equal(first[:30], other[:30])
+    gray = np.asarray(newsprint.process(frame, paper_seed=14, saturation=0))
+    assert np.array_equal(gray.min(2), gray.max(2))
+    vivid = np.asarray(newsprint.process(frame, paper_seed=14, saturation=200))
+    assert np.ptp(vivid, axis=2).mean() > np.ptp(first, axis=2).mean()

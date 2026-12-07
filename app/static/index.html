@@ -12,7 +12,8 @@
 <div class="destination"><label for="export-mode">Export</label><select id="export-mode"><option value="full">Full — all exports and per-comic folders</option><option value="batch">Batch — collection folders only</option><option value="minimal">Minimal — carousels + filtered pages</option><option value="single">Single folder</option></select><label for="single-output" id="single-output-label" hidden>Folder</label><select id="single-output" hidden><option value="all-full-size-pages">Full-size filtered pages</option><option value="all-social-carousels">Social carousel folders</option><option value="all-social-summaries">Summary slides only (4:5)</option><option value="all-book-prints">Book print crops</option><option value="all-processed-pages">Print-ready pages (PNG + TIFF)</option><option value="all-social">Social images (flat folder)</option></select>
   <div id="slide-effects">
     <button id="filters-open" aria-haspopup="dialog">Filters</button>
-    <span id="filter-summary"></span>
+    <label class="check"><input id="quick-newsprint" type="checkbox">Newsprint</label>
+    <label class="check"><input id="quick-grid" type="checkbox">Red Sun</label>
   </div>
 </div>
 <div class="destination" id="caption-options"><label for="lines">Caption lines</label><input id="lines" spellcheck="false" placeholder="Optional .txt file; one random line is saved with each stylized carousel"><button id="choose-lines">Choose .txt file</button></div>
@@ -52,13 +53,15 @@
           <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
           <fieldset id="paper-options">
             <label for="newsprint-style">Finish</label>
-            <select id="newsprint-style"><option value="press">Newspaper</option><option value="original">Original (subtle)</option></select>
+            <select id="newsprint-style"><option value="stock">Scanned newsprint</option><option value="press">Newspaper (previous)</option><option value="original">Original (subtle)</option></select>
             <fieldset id="press-options">
               <label for="paper-grain">Paper grain <output id="grain-value" for="paper-grain"></output></label>
               <input id="paper-grain" type="range" min="0" max="200">
               <label for="color-bleed">Color bleed <output id="bleed-value" for="color-bleed"></output></label>
               <input id="color-bleed" type="range" min="0" max="200">
             </fieldset>
+            <label for="saturation">Saturation <output id="saturation-value" for="saturation"></output></label>
+            <input id="saturation" type="range" min="0" max="300">
           </fieldset>
         </section>
         <section>

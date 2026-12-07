@@ -150,6 +150,7 @@ def filter_checks(page):
     open_filters.click()
     expect(page.locator('#newsprint')).not_to_be_checked()
     page.locator('#newsprint').check()
+    page.locator('#saturation').press('End')
     page.locator('#paper-grain').press('End')
     page.locator('#dither').select_option('ordered')
     page.locator('#filters-save').click()
@@ -158,9 +159,19 @@ def filter_checks(page):
     expect(page.locator('#sources [data-edit]')).to_be_visible()
     open_filters.click()
     expect(page.locator('#newsprint')).to_be_checked()
+    expect(page.locator('#saturation')).to_have_value('300')
     expect(page.locator('#paper-grain')).to_have_value('200')
     expect(page.locator('#dither')).to_have_value('ordered')
     page.keyboard.press('Escape')
+    expect(page.locator('#quick-newsprint')).to_be_checked()
+    page.locator('#quick-newsprint').uncheck()
+    page.locator('#quick-grid').uncheck()
+    expect(open_filters).to_be_enabled()
+    page.reload()
+    expect(page.locator('#sources [data-edit]')).to_be_visible()
+    open_filters.click()
+    expect(page.locator('#newsprint')).not_to_be_checked()
+    expect(page.locator('#pixel-grid')).not_to_be_checked()
 
 
 def main():

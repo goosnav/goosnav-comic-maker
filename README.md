@@ -57,15 +57,18 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 - **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
 - **Stylized carousel** uses the choices in **Filters** beside Export. Select a scan first to preview the first panel or summary. Click the lettering to see it at 100%, then drag to inspect nearby lines. **Save filters** remembers your choices for future batches. Cancel discards the draft.
 
-**Newsprint** is off by default. For a scanned newspaper look, enable it, choose **Newspaper** and turn off the Red Sun grid. Start with both sliders at 100%.
+**Newsprint** is off by default. Use the **Newsprint** and **Red Sun** checkboxes beside **Filters** to switch either effect on or off. Choose **Scanned newsprint** in Filters for real paper grain.
 
 - **Paper grain** adjusts the fibers, flecks and uneven tone of the paper.
 - **Color bleed** adjusts how far the yellow and turquoise impressions drift from the dark ink. Set it to zero to remove the colored edges.
-- **Original (subtle)** reproduces the earlier fixed finish. Older newsprint batches retain that finish when retried.
+- **Saturation** ranges from grayscale at 0% to stronger color at 300%. The default is 100%.
+- **Newspaper (previous)** and **Original (subtle)** reproduce the earlier finishes.
+
+The bundled texture combines blank areas of a [Library of Congress newspaper scan from October 26, 1896](https://tile.loc.gov/storage-services/service/sgp/sgpbatches/batch_dlc_delancey_ver02/data/sn84024350/print2436/1896102601/0390.pdf) with fibers from [ambientCG Paper 006](https://ambientcg.com/view?id=Paper006) ([CC0](https://docs.ambientcg.com/license/)). The app varies the crop, rotation and reflection by slide and batch. Retries use the batch’s saved texture placement.
 
 **Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering affects gray pixels left by grid reduction. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
 
-Filters affect only the drawn social panels and summaries. Print files, regular slides, ads and extra slides stay unchanged. Newsprint makes larger PNGs and repeats the same texture on unchanged exports.
+Filters affect only the drawn social panels and summaries. Print files, regular slides, ads and extra slides stay unchanged. Newsprint makes larger PNGs.
 
 **Caption lines:** pick a .txt file on the main screen (remembered between launches). Each stylized carousel folder gets a `<carousel-folder-name>.txt` holding one randomly chosen non-blank line from it. Stylized folders are named `stylized-carousel-<date>_<time>-<NN>`; NN is the comic's position in the run. Leave the field blank to skip captions.
 

@@ -85,7 +85,6 @@ header nav a{align-self:center;font-size:13px;color:var(--muted);text-underline-
 #slide-preview {width:fit-content}
 #large-slide {display:block;width:min(700px,78vw,58vh);height:auto}
 
-#filter-summary {color:var(--muted)}
 #filters-dialog {width:min(880px,94vw)}
 .filter-layout {display:grid;grid-template-columns:minmax(240px, .84fr) minmax(0,1.16fr);gap:28px}
 .filter-controls section+section {border-top:1px solid var(--rule);margin-top:18px;padding-top:18px}

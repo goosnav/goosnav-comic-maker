@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import json
+import secrets
 import socket
 import threading
 import time
@@ -59,6 +60,8 @@ def main():
         values=json.loads(args.settings.read_text()) if args.settings else store.settings().model_dump()
         if args.pattern: values['pattern']=args.pattern
         settings=Settings.model_validate(values)
+        if settings.newsprint_style == 'stock' and settings.newsprint:
+            settings.paper_seed = secrets.randbits(32)
         files,warnings=pipeline.discover(args.paths,settings)
         for path in files:
             try:

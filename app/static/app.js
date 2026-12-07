@@ -8,7 +8,10 @@ const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'
 async function api(path,body,options={}){const response=await fetch(path,{...options,method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Session':token},body:body===undefined?undefined:JSON.stringify(body)});let value;try{value=await response.json();}catch{throw Error('The app returned an unreadable response.');}if(!response.ok)throw Error(value.error||value.detail||'Request failed');return value;}
 function notice(message){$('notice').textContent=message;$('notice').hidden=!message;}
 function act(fn){return async event=>{try{await fn(event);}catch(error){notice(error.message);}};}
-function settings(){return {...state.settings,...extraSettings(),recursive:$('recursive').checked,lines_file:$('lines').value.trim(),ad_enabled:$('ad-on').checked,ad_folder:$('ad-folder').value.trim(),export_mode:$('export-mode').value,single_output:$('single-output').value};}
+// Keep the preview and export on the same sheet. Advance only after queuing.
+function newPaperSeed() { return crypto.getRandomValues(new Uint32Array(1))[0]; }
+let paperSeed = newPaperSeed();
+function settings(){return {...state.settings,paper_seed:paperSeed,...extraSettings(),recursive:$('recursive').checked,lines_file:$('lines').value.trim(),ad_enabled:$('ad-on').checked,ad_folder:$('ad-folder').value.trim(),export_mode:$('export-mode').value,single_output:$('single-output').value};}
 function fill(values){state.settings={...values};fillExtraSlides(values);showFilterSummary(values);$('recursive').checked=values.recursive;$('lines').value=values.lines_file||'';$('ad-on').checked=!!values.ad_enabled;$('ad-folder').value=values.ad_folder||'';$('export-mode').value=values.export_mode||'full';$('single-output').value=values.single_output||'all-full-size-pages';exportControls();for(const [id,key] of Object.entries({'ink-strength':'ink_strength','cleanup':'cleanup','master-scale':'master_scale','pattern':'pattern'}))$(id).value=values[key]??'';updateValues();}
 function exportControls(){const single=$('export-mode').value==='single',social=!single||['all-social','all-social-carousels'].includes($('single-output').value);$('single-output').hidden=!single;$('single-output-label').hidden=!single;$('slide-effects').hidden=!social&&$('single-output').value!=='all-social-summaries';$('caption-options').hidden=!social;$('ad-options').hidden=!social;$('extra-options').hidden=!social;}
 for(const id of ['export-mode','single-output'])$(id).onchange=act(async()=>{exportControls();const {export_mode,single_output}=settings();state.settings=await api('/api/settings',{export_mode,single_output});});
@@ -148,7 +151,7 @@ async function uploadToDrive(id){
   }catch(error){showDriveStatus(error.message);}
   finally{driveRequest=false;updateDriveControls();}
 }
-$('process').onclick=act(async()=>{const button=$('process');button.disabled=true;try{const job=await api('/api/jobs',{ids:[...state.selected],output:$('output').value,manual:state.outputManual,settings:settings()});state.currentJobId=job.id;state.jobs.unshift(job);renderJobs();notice('');}finally{controls();}});
+$('process').onclick=act(async()=>{const button=$('process');button.disabled=true;try{const job=await api('/api/jobs',{ids:[...state.selected],output:$('output').value,manual:state.outputManual,settings:settings()});paperSeed=newPaperSeed();state.currentJobId=job.id;state.jobs.unshift(job);renderJobs();notice('');}finally{controls();}});
 setupFilters();
 $('settings-open').onclick=()=>{$('settings-dialog').showModal();};
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
