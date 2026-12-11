@@ -1,17 +1,21 @@
 """Loopback GUI adapter. Image and job behavior live in shared services."""
 from __future__ import annotations
 import json
+import os
 import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 from io import BytesIO
 from contextlib import asynccontextmanager
 from pathlib import Path
+from zipfile import ZipFile
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.background import BackgroundTask
 from . import pipeline, imaging, __version__
 from .drive import folder_link
 from .settings import Store, Settings, atomic_json
@@ -232,6 +236,58 @@ def create_app(store=None,token=None):
         root=Path(result['output']).resolve();path=(root/name).resolve()
         if not path.is_relative_to(root) or not path.is_file(): raise HTTPException(404)
         return FileResponse(path)
+
+    @app.get('/api/download/{job_id}/{source_id}')
+    def download_comic(job_id: str, source_id: str):
+        with jobs.image_lock:
+            job = jobs.get(job_id)
+            item = next((item for item in job['items'] if item['id'] == source_id), None)
+            if item is None or item['status'] not in ('complete', 'warning'):
+                raise HTTPException(404, 'This comic has no finished export.')
+            result = item['result']
+            root = Path(result['output'])
+            mode = job['settings'].get('export_mode')
+            groups = [(root, result.get('files', {}))]
+            if mode == 'single':
+                collection = {
+                    'all-social-summaries': ('summary_output', 'social_files'),
+                    'all-full-size-pages': ('full_size_page_output', 'full_size_page_files'),
+                    'all-processed-pages': ('processed_page_output', 'processed_page_files'),
+                    'all-book-prints': ('book_print_output', 'book_print_files'),
+                    'all-social': ('social_output', 'social_files'),
+                }.get(job['settings'].get('single_output'))
+                if collection and result.get(collection[1]):
+                    groups = [(Path(result[collection[0]]), result[collection[1]])]
+            elif mode == 'minimal' and result.get('full_size_page_files'):
+                slides = [name for name in result['files'] if Path(name).parts[:1] != ('print',)]
+                groups = [(root, slides), (Path(result['full_size_page_output']), result['full_size_page_files'])]
+            files = {}
+            for folder, names in groups:
+                folder = folder.resolve()
+                for name in names:
+                    path = (folder / name).resolve()
+                    if not path.is_relative_to(folder) or not path.is_file():
+                        raise HTTPException(404, 'An export file is missing.')
+                    files[name] = path
+            if not files:
+                raise HTTPException(404, 'This comic has no export files.')
+            stem = item.get('folder') or Path(item['name']).stem
+            if len(files) == 1:
+                path = next(iter(files.values()))
+                return FileResponse(path, filename=stem + path.suffix)
+
+            fd, temporary = tempfile.mkstemp(suffix='.zip')
+            os.close(fd)
+            archive = Path(temporary)
+            try:
+                with ZipFile(archive, 'w') as zipped:
+                    for name, path in files.items():
+                        zipped.write(path, name)
+            except BaseException:
+                archive.unlink(missing_ok=True)
+                raise
+            return FileResponse(archive, media_type='application/zip', filename=stem + '.zip',
+                                background=BackgroundTask(archive.unlink, missing_ok=True))
 
     @app.post('/api/open-output')
     def open_output(body:dict):

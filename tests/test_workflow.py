@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 import time
 import threading
+from zipfile import ZipFile
 import pytest
 import numpy as np
 from PIL import Image, ImageDraw
@@ -379,6 +380,20 @@ def test_http_correction_preview_regeneration_and_guards(tmp_path,monkeypatch):
             assert opened[-1]==job[key]
         artifact=f'/api/artifact/{job["id"]}/{imported["id"]}/print/full-page.tif'
         assert client.get(artifact).status_code==200
+        download = client.get(f'/api/download/{job["id"]}/{imported["id"]}')
+        assert download.headers['content-disposition'] == 'attachment; filename="scan.zip"'
+        with ZipFile(BytesIO(download.content)) as exported:
+            assert set(exported.namelist()) == set(result['items'][0]['result']['files'])
+            assert exported.read('print/full-page.tif') == client.get(artifact).content
+        assert client.get(f'/api/download/{job["id"]}/unknown').status_code == 404
+        summary = client.post('/api/jobs', headers=headers, json={
+            'ids': [imported['id']], 'output': str(tmp_path/'out'),
+            'settings': {'export_mode': 'single', 'single_output': 'all-social-summaries'},
+        }).json()
+        assert wait_job(app.state.jobs, summary['id'])['status'] == 'complete'
+        single = client.get(f'/api/download/{summary["id"]}/{imported["id"]}')
+        assert single.headers['content-disposition'] == 'attachment; filename="scan.png"'
+        assert single.content == (Path(summary['summary_output'])/'scan.png').read_bytes()
         assert client.get(f'/api/artifact/{job["id"]}/{imported["id"]}/../../secret').status_code==404
         assert client.post('/api/jobs/'+job['id']+'/regenerate',headers=headers,json={'source':imported['id'],'layout':'stack'}).status_code==200
         assert wait_job(app.state.jobs,job['id'])['status']=='complete'

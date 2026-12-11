@@ -189,6 +189,22 @@ def filter_checks(page):
     expect(page.locator('#pixel-grid')).not_to_be_checked()
 
 
+def download_check(page, output, source):
+    page.keyboard.press('Escape')
+    page.locator('#output').fill(str(output))
+    page.locator('#export-mode').select_option('single')
+    page.locator('#single-output').select_option('all-social-summaries')
+    page.locator('#process').click()
+    row = page.locator('.result-row')
+    expect(row.get_by_role('button', name='Edit panels')).to_be_visible()
+    expect(row.get_by_role('button', name='Open comic')).to_be_visible(timeout=20000)
+    with page.expect_download() as download:
+        row.get_by_role('link', name='Download').click()
+    assert download.value.suggested_filename == source.name
+    with Image.open(download.value.path()) as exported:
+        assert exported.size == (2160, 2700)
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         work = Path(directory)
@@ -217,6 +233,8 @@ def main():
                         page = browser.new_page(viewport={'width': w, 'height': h})
                         editor_checks(page, f'http://127.0.0.1:{sock.getsockname()[1]}', source)
                         filter_checks(page)
+                        if w == 390:
+                            download_check(page, work/'downloads-test', source)
                         page.close()
                         print(f'Passed at {w} × {h}')
                     finally:
