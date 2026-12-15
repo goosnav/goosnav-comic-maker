@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
+Collection = Literal['all-full-size-pages', 'all-social-carousels', 'all-social-summaries', 'all-book-prints', 'all-processed-pages', 'all-social']
+
 class Settings(BaseModel):
     ink_strength: int = Field(50, ge=0, le=100)
     cleanup: int = Field(20, ge=0, le=100)
@@ -35,7 +37,9 @@ class Settings(BaseModel):
     extra_slide_folder: str = ''
     extra_slide_count: int = Field(1, ge=1, le=5)
     export_mode: Literal['full', 'batch', 'minimal', 'single'] = 'full'
-    single_output: Literal['all-full-size-pages', 'all-social-carousels', 'all-social-summaries', 'all-book-prints', 'all-processed-pages', 'all-social'] = 'all-full-size-pages'
+    caption_filenames: bool = False
+    selected_outputs: list[Collection] | None = Field(None, min_length=1, max_length=6)
+    single_output: Collection = 'all-full-size-pages'
 
 def data_root() -> Path:
     if os.environ.get('COMIC_MAKER_DATA'):

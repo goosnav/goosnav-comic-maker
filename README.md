@@ -19,13 +19,13 @@ Each batch creates a new numbered run. Failed comics do not stop the others. Est
 - **Full:** per-comic folders, all collection folders, and manifests (the previous layout).
 - **Batch:** only the five collection folders: book crops, PNG/TIFF pages, original-format filtered pages, flat social images, and carousel folders.
 - **Minimal:** only `all-social-carousels` and `all-full-size-pages`.
-- **Single folder:** choose filtered pages, carousel folders, summary slides only, book crops, PNG/TIFF pages, or flat social images.
+- **Selected folders:** choose any combination of filtered pages, carousel folders, summary slides only, book crops, PNG/TIFF pages, or flat social images.
 
 Every mode creates a new numbered run beneath the destination. The selection is remembered for the next batch. Compact modes keep manifests and working files in local app storage, so their exports contain only the selected folders. Editing and retrying use the original batch's mode. Unselected processing stages are skipped. Print enlargement does not affect the original-format filtered pages.
 
-**Single folder → Summary slides only (4:5)** creates `all-social-summaries` with one stylized portrait summary per comic, named after the comic. Each summary uses the selected slide effects and a 2160 × 2700 canvas. A detected square with shared panel borders keeps its original composition. This option skips individual slides, ads, captions, and print exports.
+**Selected folders → Summary slides (4:5)** creates `all-social-summaries` with one stylized portrait summary per comic, named after the comic. Each summary uses the selected slide effects and a 2160 × 2700 canvas. A detected square with shared panel borders keeps its original composition. When selected alone, this skips individual slides, ads, caption text files and print exports.
 
-For posting, choose **Single folder → Social carousel folders**, then drag the child folders from `all-social-carousels` into Drive:
+For posting, choose **Selected folders → Social carousel folders**, then drag the child folders from `all-social-carousels` into Drive:
 
 ```text
 all-social-carousels/
@@ -72,6 +72,8 @@ The earlier Scanned newsprint texture combines blank areas of a [Library of Cong
 **Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering affects gray pixels left by grid reduction. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
 
 Filters affect only the drawn social panels and summaries. Print files, regular slides, ads and extra slides stay unchanged. Newsprint makes larger PNGs.
+
+**Use captions as image filenames** draws one random line per comic for the selected image collections. For example, a line of “Happy Friday!” produces “Happy Friday!.png” in the summaries folder. The app removes unsafe filename characters, shortens long lines and uses distinct names before adding (2), (3) and so on. Flat social images include a slide number. Retries keep the same choice. Source scans and numbered carousel filenames stay unchanged.
 
 **Caption lines:** pick a .txt file on the main screen (remembered between launches). Each stylized carousel folder gets a `<carousel-folder-name>.txt` holding one randomly chosen non-blank line from it. Stylized folders are named `stylized-carousel-<date>_<time>-<NN>`; NN is the comic's position in the run. Leave the field blank to skip captions.
 
@@ -197,3 +199,5 @@ updated detector; cached automatic previews are refreshed. Previously saved manu
 boundaries remain in place. For a manually corrected comic, use **Restore automatic
 detection**, then **Save & regenerate**, to adopt the new boundaries. Existing PNGs,
 TIFFs, and posted carousels change only when you regenerate/re-export them.
+
+The interface uses Goosnav Center’s Fieldwork styles, icons and Screen fonts. See [font credits](app/static/fonts/README.txt) and [license](app/static/fonts/LICENSE.txt).

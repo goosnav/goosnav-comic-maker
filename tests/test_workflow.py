@@ -687,3 +687,52 @@ def test_drive_quota_pause_resumes_after_minute_and_preserves_slide_order(tmp_pa
     monkeypatch.setattr(drive, 'run', run)
     assert drive.upload(('example',''), [('comic',slides)], lambda *_: None, lambda *_: None) == 2
     assert writes == slides and sum(delays) >= 60
+
+
+def test_caption_names_are_safe_and_drawn_without_replacement(tmp_path):
+    bank = tmp_path/'bank.txt'
+    settings = Settings(caption_filenames=True, lines_file=str(bank))
+    bank.write_text('Hello!\nhello!\n../A:B?\nA B\nHello! (2)\n' + '🍕'*100)
+    names = [c['stem'] for c in pipeline.allocate_captions(settings, 12)]
+    assert len(set(n.casefold() for n in names)) == 12
+    assert {'Hello!', 'Hello! (2)', 'A B'} <= set(names[:4])
+    assert all(len(n.encode()) < 200 and '/' not in n for n in names)
+    bank.write_text('///\n...')
+    with pytest.raises(ValueError, match='no usable'):
+        pipeline.allocate_captions(settings, 1)
+    with pytest.raises(ValueError):
+        Settings(export_mode='single', selected_outputs=[])
+
+
+def test_selected_folders_caption_download_and_regeneration(tmp_path):
+    bank = tmp_path/'bank.txt'
+    bank.write_text('Good morning!\nGood morning!')
+    sources = [tmp_path/f'{i}.png' for i in range(2)]
+    for path in sources:
+        drawing(path)
+    app = create_app(Store(tmp_path/'state'), 'test-session')
+    with TestClient(app) as client:
+        jobs = app.state.jobs
+        ids = [item['id'] for item in jobs.register(sources)]
+        folders = ['all-full-size-pages', 'all-social-summaries', 'all-social-carousels', 'all-social']
+        settings = Settings(export_mode='single', selected_outputs=folders,
+                            lines_file=str(bank), caption_filenames=True)
+        job = jobs.start(ids, tmp_path/'out', settings)
+        root = Path(job['output'])
+        assert wait_job(jobs, job['id'])['status'] == 'complete'
+        assert {p.name for p in root.iterdir() if p.is_dir()} == set(folders)
+        for i, stem in enumerate(['Good morning!', 'Good morning! (2)']):
+            summary = root/'all-social-summaries'/(stem+'.png')
+            assert summary.read_bytes() == (root/'all-social'/(stem+' - 3.png')).read_bytes()
+            carousel = sorted((root/'all-social-carousels').iterdir())[i]
+            assert (carousel/'image-3.png').read_bytes() == summary.read_bytes()
+            assert (carousel/(carousel.name+'.txt')).read_text().strip() == 'Good morning!'
+            response = client.get(f'/api/download/{job["id"]}/{ids[i]}')
+            with ZipFile(BytesIO(response.content)) as archive:
+                for folder in folders[:2]:
+                    name = folder+'/'+stem+'.png'
+                    assert archive.read(name) == (root/name).read_bytes()
+        bank.unlink()
+        jobs.regenerate(job['id'], ids[1], 'stack')
+        assert wait_job(jobs, job['id'])['status'] == 'complete'
+        assert sorted(p.stem for p in (root/'all-social-summaries').glob('*.png')) == ['Good morning!', 'Good morning! (2)']

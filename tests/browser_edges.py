@@ -36,15 +36,20 @@ def editor_checks(page, url, source):
     expect(page.locator('.panel-entry')).to_have_count(2)
     expect(loupe).to_be_hidden()
     width = page.viewport_size['width']
-    if width > 560:
+    if width > 650:
         s, c = summary.bounding_box(), canvas.bounding_box()
         assert s['x'] >= c['x'] + c['width'] - 2 and s['y'] < c['y'] + c['height'] / 2
         assert s['width'] >= 150
     else:
         assert page.locator('#editor-dialog').evaluate('e => e.scrollWidth <= e.clientWidth + 2')
+        page.locator('.drawer-summary summary').click()
         assert summary.bounding_box()['y'] >= canvas.bounding_box()['y'] + canvas.bounding_box()['height'] - 2
         expect(summary).to_be_visible()
+    if width <= 650:
+        page.locator('.editor-view-tools summary').click()
     page.locator('#fit-page').click()
+    if width <= 650:
+        page.keyboard.press('Escape')
     original_width = int(page.locator('#box-w').input_value())
     previous_summary = summary.get_attribute('src')
     edge = page.locator('#editor-overlay [data-index="0"][data-part="e"]')
@@ -80,6 +85,8 @@ def editor_checks(page, url, source):
     # The neighboring panel must not intercept a selected handle on a shared edge.
     neighbor = page.locator('#editor-overlay [data-index="1"][data-part="body"]')
     left = int(page.locator('#box-x').input_value())
+    if width <= 650:
+        page.locator('.drawer-inspector summary').click()
     page.locator('#box-w').fill(str(int(neighbor.get_attribute('x')) - left))
     page.locator('#box-w').press('Tab')
     edge.scroll_into_view_if_needed()
@@ -91,7 +98,11 @@ def editor_checks(page, url, source):
     expect(page.locator('#box-w')).to_have_value(str(original_width))
 
     # Repeat at a different zoom and cancel the drag; the draft must roll back.
+    if width <= 650:
+        page.locator('.editor-view-tools summary').click()
     page.locator('#fit-panel').click()
+    if width <= 650:
+        page.keyboard.press('Escape')
     edge.scroll_into_view_if_needed()
     r = edge.bounding_box()
     x, y = r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
@@ -104,7 +115,11 @@ def editor_checks(page, url, source):
     expect(loupe).to_be_hidden()
     expect(page.locator('#box-w')).to_have_value(str(original_width))
 
+    if width <= 650:
+        page.locator('.editor-view-tools summary').click()
     page.locator('#fit-page').click()
+    if width <= 650:
+        page.keyboard.press('Escape')
     page.locator('#add-tool').click()
     scan = page.locator('#editor-image').bounding_box()
     x, y = scan['x'] + 8, scan['y'] + 8
@@ -193,14 +208,22 @@ def download_check(page, output, source):
     page.keyboard.press('Escape')
     page.locator('#output').fill(str(output))
     page.locator('#export-mode').select_option('single')
-    page.locator('#single-output').select_option('all-social-summaries')
+    page.locator('#selected-outputs [value="all-social-summaries"]').check()
+    page.locator('#selected-outputs [value="all-full-size-pages"]').uncheck()
+    bank = output.parent / 'phrases.txt'
+    bank.write_text('Happy Friday!')
+    page.locator('.comic-additions summary').click()
+    page.get_by_role('button', name='Use bundled captions').click()
+    assert Path(page.locator('#lines').input_value()).is_file()
+    page.locator('#lines').fill(str(bank))
+    page.locator('#caption-filenames').check()
     page.locator('#process').click()
     row = page.locator('.result-row')
     expect(row.get_by_role('button', name='Edit panels')).to_be_visible()
     expect(row.get_by_role('button', name='Open comic')).to_be_visible(timeout=20000)
     with page.expect_download() as download:
         row.get_by_role('link', name='Download').click()
-    assert download.value.suggested_filename == source.name
+    assert download.value.suggested_filename == 'Happy Friday!.png'
     with Image.open(download.value.path()) as exported:
         assert exported.size == (2160, 2700)
 

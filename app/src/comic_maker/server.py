@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from html import escape
 from io import BytesIO
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -97,7 +98,8 @@ def create_app(store=None,token=None):
     @app.get('/history',response_class=HTMLResponse)
     def index(request: Request):
         page = 'history' if request.url.path == '/history' else 'main'
-        return (STATIC/'index.html').read_text().replace('__SESSION__',token).replace('__PAGE__',page)
+        assets = escape(str(STATIC.parents[1]/'assets'), quote=True)
+        return (STATIC/'index.html').read_text().replace('__SESSION__',token).replace('__PAGE__',page).replace('__STOCK__',assets)
 
     @app.get('/health/ready')
     def health(): return {'ok':True,'version':__version__}
@@ -249,15 +251,16 @@ def create_app(store=None,token=None):
             mode = job['settings'].get('export_mode')
             groups = [(root, result.get('files', {}))]
             if mode == 'single':
-                collection = {
-                    'all-social-summaries': ('summary_output', 'social_files'),
-                    'all-full-size-pages': ('full_size_page_output', 'full_size_page_files'),
-                    'all-processed-pages': ('processed_page_output', 'processed_page_files'),
-                    'all-book-prints': ('book_print_output', 'book_print_files'),
-                    'all-social': ('social_output', 'social_files'),
-                }.get(job['settings'].get('single_output'))
-                if collection and result.get(collection[1]):
-                    groups = [(Path(result[collection[0]]), result[collection[1]])]
+                groups = []
+                for key, names in [('summary_output', 'summary_files'), ('social_output', 'social_files'),
+                                   ('full_size_page_output', 'full_size_page_files'),
+                                   ('processed_page_output', 'processed_page_files'),
+                                   ('book_print_output', 'book_print_files')]:
+                    if key in result:
+                        # Older summary-only runs stored hashes under social_files.
+                        groups.append((Path(result[key]), result.get(names) or result['social_files']))
+                if 'carousel_output' in result:
+                    groups.append((root, [n for n in result['files'] if n.startswith('stylized-carousel')]))
             elif mode == 'minimal' and result.get('full_size_page_files'):
                 slides = [name for name in result['files'] if Path(name).parts[:1] != ('print',)]
                 groups = [(root, slides), (Path(result['full_size_page_output']), result['full_size_page_files'])]
@@ -268,13 +271,15 @@ def create_app(store=None,token=None):
                     path = (folder / name).resolve()
                     if not path.is_relative_to(folder) or not path.is_file():
                         raise HTTPException(404, 'An export file is missing.')
+                    if mode == 'single' and len(groups) > 1 and folder != root.resolve():
+                        name = f'{folder.name}/{name}'
                     files[name] = path
             if not files:
                 raise HTTPException(404, 'This comic has no export files.')
             stem = item.get('folder') or Path(item['name']).stem
             if len(files) == 1:
                 path = next(iter(files.values()))
-                return FileResponse(path, filename=stem + path.suffix)
+                return FileResponse(path, filename=path.name if result.get("caption_name") else stem + path.suffix)
 
             fd, temporary = tempfile.mkstemp(suffix='.zip')
             os.close(fd)

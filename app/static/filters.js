@@ -151,7 +151,7 @@ function setupFilters() {
     session = {source, revision:0};
     $('filter-error').textContent = '';
     status.textContent = source ? '' : 'Select a comic to preview filters.';
-    view.value = v.export_mode === 'single' && v.single_output === 'all-social-summaries' ? 'summary' : 'panel';
+    view.value = v.export_mode === 'single' && (v.selected_outputs || [v.single_output]).includes('all-social-summaries') ? 'summary' : 'panel';
     view.disabled = !source;
     viewport.hidden = !source;
     setZoom(false);

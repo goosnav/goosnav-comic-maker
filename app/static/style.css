@@ -118,3 +118,5 @@ header nav a{align-self:center;font-size:13px;color:var(--muted);text-underline-
 }
 .download-button:hover {border-color:var(--ink);background:var(--desk)}
 .result-row .actions {flex-wrap:wrap}
+
+#caption-hint{flex-basis:100%;color:var(--muted)}

@@ -9,6 +9,7 @@ import random
 import re
 import shutil
 import tempfile
+import unicodedata
 import time
 from pathlib import Path
 import numpy as np
@@ -74,7 +75,7 @@ def collection_folders(settings=None):
     if settings.export_mode == 'minimal':
         return {'all-social-carousels', 'all-full-size-pages'}
     if settings.export_mode == 'single':
-        return {settings.single_output}
+        return set(settings.selected_outputs or [settings.single_output])
     return COLLECTION_FOLDERS
 
 def export_paths(root, settings=None):
@@ -92,7 +93,7 @@ def export_phases(settings):
     if folders & {'all-processed-pages', 'all-full-size-pages'}: phases.add('full-page')
     if 'all-book-prints' in folders: phases.add('comic-crop')
     if folders & {'all-social', 'all-social-carousels'}: phases.add('stylized-carousel')
-    if 'all-social-summaries' in folders: phases.add('stylized-summary')
+    elif 'all-social-summaries' in folders: phases.add('stylized-summary')
     return phases
 
 def print_scale(settings):
@@ -277,6 +278,41 @@ def read_lines(path):
         raise ValueError('The caption file has no text lines')
     return lines
 
+def allocate_captions(settings, count):
+    """Draw once per batch, reserving names after filesystem normalization."""
+    if not settings.caption_filenames or collection_folders(settings) == {'all-social-carousels'}:
+        return [None] * count
+    if not settings.lines_file:
+        raise ValueError('Choose a caption file to name exported images')
+    choices = {}
+    for line in read_lines(settings.lines_file):
+        stem = unicodedata.normalize('NFC', line)
+        stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', ' ', stem)
+        stem = ' '.join(stem.split()).strip(' .')
+        stem = stem.encode()[:170].decode(errors='ignore').rstrip(' .')
+        if not stem:
+            continue
+        if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', stem.split('.')[0], re.I):
+            stem = '_' + stem
+        choices.setdefault(stem.casefold(), (stem, line))
+    if not choices:
+        raise ValueError('The caption file has no usable filenames')
+    pool = list(choices.values())
+    random.shuffle(pool)
+    used = set(choices)
+    result = []
+    for i in range(count):
+        stem, line = pool[i % len(pool)]
+        name = stem
+        if i >= len(pool):
+            n = i // len(pool) + 1
+            while f'{stem} ({n})'.casefold() in used:
+                n += 1
+            name = f'{stem} ({n})'
+            used.add(name.casefold())
+        result.append({'stem': name, 'line': line})
+    return result
+
 def folder_images(folder, label):
     if not str(folder).strip():
         raise ValueError(f'Choose the {label} folder')
@@ -355,8 +391,9 @@ def carousel_slides(folder):
     slides = [p for p in folder.glob('*.png') if re.fullmatch(r'image-\d+|\d+-(panel|ad|summary)', p.stem)]
     return sorted(slides, key=lambda p: int(re.search(r'\d+', p.stem).group()))
 
-def collect_social(root, comic_name, check=lambda: None, settings=None, target=None):
+def collect_social(root, comic_name, check=lambda: None, settings=None, target=None, metadata=None):
     target = target or root/comic_name
+    caption_name = (metadata or {}).get('caption_name')
     folders = collection_folders(settings)
     flat = {}
     summaries = {}
@@ -366,15 +403,25 @@ def collect_social(root, comic_name, check=lambda: None, settings=None, target=N
         name = comic_name+'--'+src.name if src.name == 'stylized-carousel' else src.name
         slides = {f'image-{i}.png': path for i, path in enumerate(carousel_slides(src), 1)}
         if 'all-social-summaries' in folders and slides:
-            summaries[comic_name+'.png'] = list(slides.values())[-1]
+            # A single-panel carousel may end with an ad or extra slide.
+            slot = 0 if (metadata or {}).get('panel_count') == 1 else -1
+            summaries[(caption_name or comic_name)+'.png'] = list(slides.values())[slot]
         if 'all-social-carousels' in folders:
             caption = src/(src.name+'.txt')
             if not caption.is_file(): caption = src/'caption.txt'
             files = {**slides, **({name+'.txt': caption} if caption.is_file() else {})}
             _collect_files(root/'all-social-carousels'/name, files, r'.*', check)
-        flat.update({comic_name+'--stylized-carousel--'+name: path for name, path in slides.items()})
+        for i, (slide, path) in enumerate(slides.items(), 1):
+            filename = f'{caption_name} - {i}.png' if caption_name else comic_name+'--stylized-carousel--'+slide
+            flat[filename] = path
     if 'all-social-summaries' in folders:
-        return _collect_files(root/'all-social-summaries', summaries, re.escape(comic_name)+r'\.png', check)
+        hashes = _collect_files(root/'all-social-summaries', summaries, re.escape(caption_name or comic_name)+r'\.png', check)
+        if metadata is not None:
+            metadata['summary_files'] = hashes
+        if 'all-social' not in folders:
+            return hashes
+    if caption_name and 'all-social' in folders:
+        return _collect_files(root/'all-social', flat, re.escape(caption_name)+r' - \d+\.png', check)
     if 'all-social' not in folders:
         return {}
     return _collect_files(root/'all-social', flat,
@@ -383,6 +430,7 @@ def collect_social(root, comic_name, check=lambda: None, settings=None, target=N
 def collect_prints(root, comic_name, check=lambda: None, phase=None, metadata=None, page=None, settings=None, target=None):
     target = target or root/comic_name
     folders = collection_folders(settings)
+    caption_name = (metadata or {}).get('caption_name')
     result = print_collection_paths(root, settings)
     for name, (folder, stem, prefix) in PRINT_COLLECTIONS.items():
         if folder not in folders or (phase is not None and phase != name):
@@ -391,9 +439,9 @@ def collect_prints(root, comic_name, check=lambda: None, phase=None, metadata=No
         for ext in ('png', 'tif'):
             source = target/'print'/f'{stem}.{ext}'
             if source.is_file():
-                expected[f'{comic_name}--{stem}.{ext}'] = source
+                expected[(caption_name or comic_name+'--'+stem)+'.'+ext] = source
         result[prefix+'_files'] = _collect_files(root/folder, expected,
-            re.escape(comic_name+'--'+stem) + r'\.(png|tif)', check)
+            re.escape(caption_name or comic_name+'--'+stem) + r'\.(png|tif)', check)
     if 'all-full-size-pages' in folders and phase in (None, 'full-page'):
         master = target/'print/full-page.tif'
         if master.is_file():
@@ -401,7 +449,7 @@ def collect_prints(root, comic_name, check=lambda: None, phase=None, metadata=No
             if metadata is None:
                 metadata = json.loads((target/'manifest.json').read_text())
             suffix = Path(metadata['source']).suffix
-            filename = comic_name + suffix
+            filename = (caption_name or comic_name) + suffix
             if page is None:
                 with Image.open(master) as opened:
                     page = opened.resize(tuple(metadata['size']), Image.Resampling.NEAREST)
@@ -422,7 +470,7 @@ def _write_print(image, folder, stem, settings, dpi):
         imaging.save(image, folder/f'{stem}.{ext}', scaled_dpi)
 
 def process(source: Path, export_root: Path, settings: Settings, store: Store,
-            event=lambda stage: None, check=lambda: None, overrides=None, comic_name=None, number=1, stamp=None):
+            event=lambda stage: None, check=lambda: None, overrides=None, comic_name=None, number=1, stamp=None, caption=None):
     export_root = validate_output(export_root, [source])
     imaging.validate_enlargement(source, print_scale(settings))
     sha = digest(source)
@@ -433,6 +481,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         previous = json.loads(manifest_path.read_text())
     except (OSError, ValueError):
         previous = {}
+    if caption is None and settings.caption_filenames:
+        caption = allocate_captions(settings, 1)[0]
     stamp = stamp or time.strftime('%Y-%m-%d_%H%M')
     check(); event('Cleaning scan')
     analysis, clean, dpi = prepare(source, settings)
@@ -494,6 +544,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
             # Keep the same draw when this comic is retried or its panels are edited.
             extras = random.Random(str(target)).sample(extras, settings.extra_slide_count)
         recipes['stylized-carousel'] = fingerprint([recipes['stylized-carousel'], [digest(path) for path in extras]])
+    if caption and 'stylized-carousel' in recipes:
+        recipes['stylized-carousel'] = fingerprint([recipes['stylized-carousel'], caption['line']])
     carousel = stylized_folder(target, number, stamp)
     collected_carousel = target.name+'--'+carousel if carousel == 'stylized-carousel' else carousel
     summary_phase = 'regular-carousel' if 'regular-carousel' in recipes else 'stylized-summary' if 'stylized-summary' in recipes else 'stylized-carousel'
@@ -515,6 +567,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
               'public_output': str(public_output),
               'summary_file': f'{summary_folder}/image-{summary_slot}.png' if summary_phase in recipes else None,
               'layout': 'original crop' if analysis.shared_frame and len(boxes) > 1 else imaging.layout_base.choose_layout(analysis.boxes, settings.layout)}
+    if caption:
+        result['caption_name'] = caption['stem']
     def checkpoint():
         result['files'] = {str(p.relative_to(target)): digest(p) for p in sorted(target.rglob('*'))
                            if p.is_file() and not any(part.startswith('.') for part in p.relative_to(target).parts) and p.suffix in ('.png','.tif','.txt')}
@@ -565,7 +619,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                         result['layout'] = layout
                         imaging.save(summary, temporary/f'image-{slot}.png')
                     if styled and not summary_only and settings.lines_file:
-                        (temporary/(folder.name+'.txt')).write_text(random.choice(read_lines(settings.lines_file))+'\n', encoding='utf-8')
+                        (temporary/(folder.name+'.txt')).write_text((caption["line"] if caption else random.choice(read_lines(settings.lines_file)))+'\n', encoding='utf-8')
                 check()
                 if phase in ('full-page','comic-crop'):
                     folder.mkdir(exist_ok=True)
@@ -587,7 +641,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                 if temporary.exists():
                     shutil.rmtree(temporary)
         check(); event('Collecting social slides')
-        result['social_files'] = collect_social(export_root, target.name, check, settings, target)
+        result['social_files'] = collect_social(export_root, target.name, check, settings, target, result)
         result['status'] = 'complete'
         result['cached'] = skipped == len(recipes)
         result.pop('error', None)

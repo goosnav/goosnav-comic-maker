@@ -74,8 +74,9 @@ def main():
         pipeline.validate_carousel_settings(settings)
         root = pipeline.create_run(args.out, settings) if files else None
         results=[]
-        for number,(path,name) in enumerate(zip(files,pipeline.allocate_names(files)),1):
-            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number))
+        captions = pipeline.allocate_captions(settings, len(files))
+        for number,(path,name,caption) in enumerate(zip(files,pipeline.allocate_names(files),captions),1):
+            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number,caption=caption))
             except Exception as exc: results.append({'source':str(path),'status':'failed','error':str(exc)})
         report={'results':results,'warnings':warnings,'output':str(root) if root else None}
         if args.json: print(json.dumps(report))

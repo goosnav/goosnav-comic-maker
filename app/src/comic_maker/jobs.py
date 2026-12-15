@@ -75,7 +75,7 @@ class Jobs:
                 continue
             target = Path(result['output'])
             result.update(pipeline.collect_prints(root, item['folder'], metadata=result, settings=settings, target=target))
-            result['social_files'] = pipeline.collect_social(root, item['folder'], settings=settings, target=target)
+            result['social_files'] = pipeline.collect_social(root, item['folder'], settings=settings, target=target, metadata=result)
             atomic_json(target/'manifest.json', result)
         job['collection_version'] = 2
         job.pop('collection_error', None)
@@ -124,13 +124,14 @@ class Jobs:
             except OSError:
                 pass  # An unreadable comic fails in the queue without blocking the others.
         pipeline.validate_carousel_settings(settings)
+        captions = pipeline.allocate_captions(settings, len(paths))
         target = pipeline.create_run(output, settings)
         names = pipeline.allocate_names(paths)
         job = {'id': uuid.uuid4().hex[:16], 'schema_version': 2, 'created': time.time(), 'stamp': time.strftime('%Y-%m-%d_%H%M'), 'status': 'queued',
                'output': str(target), **pipeline.export_paths(target, settings), 'settings': settings.model_dump(),
                'cancel_requested': False, 'items': [
-                   {'id': pipeline.source_id(p), 'source': str(p), 'name': p.name, 'folder': name,
-                    'status': 'queued', 'stage': 'Waiting'} for p,name in zip(paths,names)]}
+                   {'id': pipeline.source_id(p), 'source': str(p), 'name': p.name, 'folder': name, 'caption': caption,
+                    'status': 'queued', 'stage': 'Waiting'} for p,name,caption in zip(paths,names,captions)]}
         self.save(job)
         self.pool.submit(self.run, job['id'])
         return job
@@ -261,7 +262,7 @@ class Jobs:
                         if result.get('schema_version') == 2:
                             target = Path(result['output'])
                             result.update(pipeline.collect_prints(Path(job['output']), item['folder'], check, metadata=result, settings=settings, target=target))
-                            result['social_files'] = pipeline.collect_social(Path(job['output']), item['folder'], check, settings, target)
+                            result['social_files'] = pipeline.collect_social(Path(job['output']), item['folder'], check, settings, target, result)
                             atomic_json(Path(result['output'])/'manifest.json', result)
                         persist()
                         continue
@@ -270,7 +271,7 @@ class Jobs:
                         item['stage']=stage;persist()
                     with self.image_lock:
                         item_settings = settings.model_copy(update={'layout':item.get('layout', settings.layout)})
-                        result=pipeline.process(Path(item['source']),Path(job['output']),item_settings,self.store,event,check,comic_name=item.get('folder'),number=number,stamp=job.get('stamp'))
+                        result=pipeline.process(Path(item['source']),Path(job['output']),item_settings,self.store,event,check,comic_name=item.get('folder'),number=number,stamp=job.get('stamp'),caption=item.get('caption'))
                     item['result']=result
                     item.pop('error', None)
                     item['status']='partial' if result['status']=='partial' else 'warning' if result['warnings'] else 'complete'
