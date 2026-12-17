@@ -11,11 +11,12 @@ import shutil
 import tempfile
 import unicodedata
 import time
+import uuid
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
-from . import imaging, detection, __version__
-from .settings import Settings, Store, atomic_json, atomic_bytes
+from . import coloring, imaging, detection, __version__
+from .settings import FILTER_ORDER, Settings, Store, atomic_json, atomic_bytes
 from .detector_base import Box
 
 SUPPORTED={'.png','.jpg','.jpeg','.tif','.tiff','.bmp','.webp','.gif'}
@@ -83,7 +84,10 @@ def export_paths(root, settings=None):
 
 def working_root(root, settings, store):
     # Compact exports keep queue and editor files in application storage.
-    return root if settings.export_mode == 'full' else store.root/'runs'/fingerprint(str(root.resolve()))[:24]
+    if settings.export_mode == 'full':
+        return root
+    key = coloring.run_marker(root) if settings.auto_color else ''
+    return store.root/'runs'/fingerprint(key or str(root.resolve()))[:24]
 
 def export_phases(settings):
     if settings.export_mode == 'full':
@@ -197,24 +201,35 @@ def preview_frame(meta, values):
     return None
 
 def filter_preview(store, identifier, values, settings, summary=False):
-    """Render only the requested slide. Slider drafts never accumulate on disk."""
+    """Render only the requested slide, without a paid API call."""
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
-    with Image.open(store.root/'previews'/identifier/'page.png') as image:
+    folder = store.root/'previews'/identifier
+    with Image.open(folder/'page.png') as clean:
+        image, status = coloring.proof(clean, meta['auto_boxes'], settings, folder)
         if summary and (len(boxes) > 1 or 'stylized-summary' in export_phases(settings)):
             slide, _ = imaging.summary_canvas(image, boxes, settings, True, preview_frame(meta, values))
-            return slide
-        return imaging.panel_canvas(imaging.crop_panel(image, boxes[0]), settings, True)
+            return slide, status
+        return imaging.panel_canvas(imaging.crop_panel(image, boxes[0]), settings, True), status
 
-def render_preview(store, identifier, values, settings, selected=0):
+def render_preview(store, identifier, values, settings, selected=0, draft=None):
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
     selected = max(0, min(int(selected), len(boxes)-1))
-    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__])[:24]
+    version = draft.version if draft else None
+    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__, version])[:24]
     folder = store.root/'previews'/key
-    if not (folder/'summary.png').exists():
+    status = 'saved' if version else 'off'
+    if not (folder/'summary.png').exists() or (settings.auto_color and not version):
         folder.mkdir(parents=True, exist_ok=True)
-        with Image.open(store.root/'previews'/identifier/'page.png') as image:
+        original = store.root/'previews'/identifier
+        with Image.open(original/'page.png') as clean:
+            if version:
+                if draft.meta['source'] != meta['source_sha256']:
+                    raise ValueError('The source scan has changed. Import it as a new batch.')
+                image = coloring.load_composite(draft.current/'composite.png', clean.size)
+            else:
+                image, status = coloring.proof(clean, meta['auto_boxes'], settings, original)
             piece = imaging.crop_panel(image, boxes[selected])
             imaging.save(imaging.thumbnail(piece, 900), folder/'crop.png')
             imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings), 700), folder/'regular.png')
@@ -229,7 +244,7 @@ def render_preview(store, identifier, values, settings, selected=0):
             else:
                 summary, _ = imaging.summary_canvas(image, boxes, settings, styled, frame)
             imaging.save(imaging.thumbnail(summary, 700, pixelated=styled and pixelated), folder/'summary.png')
-    return {'id': key}
+    return {'id': key, 'color_preview': status}
 
 def folder_name(name):
     value = re.sub(r'[^\w .-]', '_', name).strip(' .')[:80] or 'comic'
@@ -250,7 +265,7 @@ def allocate_names(sources):
         names.append(name)
     return names
 
-def create_run(parent, settings=None):
+def create_run(parent, settings=None, *, run_id=None):
     parent = Path(parent).expanduser().resolve()
     if parent.is_file():
         raise ValueError('Choose a destination folder')
@@ -260,7 +275,11 @@ def create_run(parent, settings=None):
         root = parent/f'comic-maker-run-{n:03d}'
         try:
             root.mkdir()
-            (root/'.comic-maker-export').touch()
+            marker = root/'.comic-maker-export'
+            if settings and settings.auto_color:
+                marker.write_text(run_id or uuid.uuid4().hex[:16])
+            else:
+                marker.touch()
             for folder in collection_folders(settings):
                 (root/folder).mkdir()
             return root
@@ -470,10 +489,13 @@ def _write_print(image, folder, stem, settings, dpi):
         imaging.save(image, folder/f'{stem}.{ext}', scaled_dpi)
 
 def process(source: Path, export_root: Path, settings: Settings, store: Store,
-            event=lambda stage: None, check=lambda: None, overrides=None, comic_name=None, number=1, stamp=None, caption=None):
+            event=lambda stage: None, check=lambda: None, overrides=None, comic_name=None, number=1, stamp=None, caption=None,
+            api_key=None, job_id=None, color_only=False):
     export_root = validate_output(export_root, [source])
     imaging.validate_enlargement(source, print_scale(settings))
     sha = digest(source)
+    if settings.auto_color:
+        draft = coloring.Draft(store, export_root, source, settings, job_id)
     target = working_root(export_root, settings, store)/(comic_name or folder_name(source.stem))
     target.mkdir(parents=True, exist_ok=True)
     manifest_path = target/'manifest.json'
@@ -486,7 +508,15 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     stamp = stamp or time.strftime('%Y-%m-%d_%H%M')
     check(); event('Cleaning scan')
     analysis, clean, dpi = prepare(source, settings)
-    if overrides is None:
+    # Crop edits don't alter the strip sent to Art Bot or discard manual paint.
+    original_boxes = analysis.boxes
+    if color_only and previous.get('source_sha256') == sha and previous.get('boxes'):
+        analysis.boxes = detection.validate_boxes(previous['boxes'], analysis.image.size)
+        if previous['boxes'] != [box.as_dict() for box in original_boxes]:
+            analysis.shared_frame = None
+        analysis.method = previous['method']
+        analysis.warnings = previous['warnings']
+    elif overrides is None:
         overrides = correction(source, store, sha, angle=analysis.angle, size=analysis.image.size).get('boxes')
     if overrides is not None:
         if overrides != [box.as_dict() for box in analysis.boxes]:
@@ -497,6 +527,10 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     if digest(source) != sha:
         raise ValueError('The scan changed during processing. Retry with the current scan.')
     boxes = [b.as_dict() for b in analysis.boxes]
+    if settings.auto_color:
+        check(); event('Coloring with Art Bot')
+        clean = draft.render(sha, clean, original_boxes, settings, api_key)
+        check()
     page_recipe = fingerprint([sha, settings.ink_strength, settings.cleanup, print_scale(settings), COORDINATE_VERSION, __version__])
     recipes = {'full-page': page_recipe,
                'comic-crop': fingerprint([page_recipe, boxes]),
@@ -513,8 +547,12 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     # Preserve the original recipes for existing runs. Only active controls
     # affect the rendered pixels and should trigger replacement of a carousel.
     effects = {}
-    if settings.pixel_grid and settings.dither != 'none':
+    if settings.dither != 'none':
         effects['dither'] = settings.dither
+    if settings.filter_order != FILTER_ORDER:
+        effects['order'] = settings.filter_order
+    if settings.auto_color:
+        recipes = {phase: fingerprint([recipe, 'art-bot', draft.version]) for phase,recipe in recipes.items()}
     if settings.newsprint:
         if settings.newsprint_style == 'press':
             effects['press-2'] = [settings.paper_grain, settings.color_bleed]
@@ -537,16 +575,26 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], 'original-crop-single-slide-1', frame])
     recipes = {phase: recipe for phase, recipe in recipes.items() if phase in export_phases(settings)}
+    carousel = stylized_folder(target, number, stamp)
+    # Color-only edits keep the artwork-independent slides and copy from this run.
+    def saved_slide(name):
+        path = target/carousel/name
+        if color_only and path.is_file() and previous.get('files', {}).get(f'{carousel}/{name}') == digest(path):
+            return path
+        return None
+
     extras = []
     if 'stylized-carousel' in recipes and settings.extra_slide_mode != 'off':
-        extras = extra_slide_candidates(settings)
-        if settings.extra_slide_mode == 'folder':
-            # Keep the same draw when this comic is retried or its panels are edited.
-            extras = random.Random(str(target)).sample(extras, settings.extra_slide_count)
+        count = settings.extra_slide_count if settings.extra_slide_mode == 'folder' else len(settings.extra_slide_files)
+        start = len(boxes) + 1 + int(settings.ad_enabled)
+        extras = [saved_slide(f'image-{n}.png') for n in range(start, start+count)]
+        if not extras or not all(extras):
+            extras = extra_slide_candidates(settings)
+            if settings.extra_slide_mode == 'folder':
+                extras = random.Random(str(target)).sample(extras, settings.extra_slide_count)
         recipes['stylized-carousel'] = fingerprint([recipes['stylized-carousel'], [digest(path) for path in extras]])
     if caption and 'stylized-carousel' in recipes:
         recipes['stylized-carousel'] = fingerprint([recipes['stylized-carousel'], caption['line']])
-    carousel = stylized_folder(target, number, stamp)
     collected_carousel = target.name+'--'+carousel if carousel == 'stylized-carousel' else carousel
     summary_phase = 'regular-carousel' if 'regular-carousel' in recipes else 'stylized-summary' if 'stylized-summary' in recipes else 'stylized-carousel'
     summary_folder = 'regular-carousel' if summary_phase == 'regular-carousel' else carousel
@@ -569,6 +617,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
               'layout': 'original crop' if analysis.shared_frame and len(boxes) > 1 else imaging.layout_base.choose_layout(analysis.boxes, settings.layout)}
     if caption:
         result['caption_name'] = caption['stem']
+    if settings.auto_color:
+        result['color_edited'] = draft.meta['edited']
     def checkpoint():
         result['files'] = {str(p.relative_to(target)): digest(p) for p in sorted(target.rglob('*'))
                            if p.is_file() and not any(part.startswith('.') for part in p.relative_to(target).parts) and p.suffix in ('.png','.tif','.txt')}
@@ -607,7 +657,11 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                             imaging.save(imaging.panel_canvas(imaging.crop_panel(clean, box), settings, styled), temporary/f'image-{i}.png')
                     slot = 1 if summary_only else len(boxes)+1
                     if styled and not summary_only and settings.ad_enabled:
-                        write_ad(settings.ad_folder, temporary/f'image-{slot}.png')
+                        name = f'image-{slot}.png'
+                        if ad := saved_slide(name):
+                            shutil.copyfile(ad, temporary/name)
+                        else:
+                            write_ad(settings.ad_folder, temporary/name)
                         slot += 1
                     if phase == 'stylized-carousel':
                         for path in extras:
@@ -619,7 +673,12 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                         result['layout'] = layout
                         imaging.save(summary, temporary/f'image-{slot}.png')
                     if styled and not summary_only and settings.lines_file:
-                        (temporary/(folder.name+'.txt')).write_text((caption["line"] if caption else random.choice(read_lines(settings.lines_file)))+'\n', encoding='utf-8')
+                        name = folder.name+'.txt'
+                        if saved := saved_slide(name):
+                            shutil.copyfile(saved, temporary/name)
+                        else:
+                            line = caption["line"] if caption else random.choice(read_lines(settings.lines_file))
+                            (temporary/name).write_text(line+'\n', encoding='utf-8')
                 check()
                 if phase in ('full-page','comic-crop'):
                     folder.mkdir(exist_ok=True)

@@ -1,0 +1,20 @@
+#color-confirm { width:min(400px,94vw); }
+.color-body { padding:10px; background:var(--fw-rail); }
+.color-body p + p, .color-body label { display:block; margin-top:6px; }
+#color-estimate { font-weight:bold; }
+#color-key { width:100%; margin-top:3px; }
+#color-editor {
+  width:calc(100vw - 12px); height:calc(100dvh - 12px);
+  max-width:none; max-height:none; overflow:hidden;
+}
+#color-editor[open] { display:flex; flex-direction:column; }
+#color-title { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+#color-frame { width:100%; flex:1; border:0; min-height:0; }
+#color-message { margin-right:auto; }
+#color-editor .dialog-heading { margin-bottom:0; }
+@media(max-width:650px) {
+  #color-editor { width:100%; height:100dvh; }
+  #color-editor .dialog-footer { flex-wrap:wrap; }
+  #color-message { flex-basis:100%; }
+  #color-key { min-height:44px; font-size:16px; }
+}

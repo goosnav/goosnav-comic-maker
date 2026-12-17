@@ -1,8 +1,8 @@
 # Goosnav Comic Maker
 
-Turn pencil scans into print masters and two social carousels. All image processing runs locally. Originals are never modified.
+Turn pencil scans into print masters and two social carousels. Processing is local by default. Optional Auto color uses Art Bot on this computer or an OpenAI strip plan with your API key. Originals are never modified.
 
-Double-click **run.command** on macOS, or run `./run.sh`. First launch needs uv and internet access to install the private Python environment. Later processing works offline. Windows and Linux launchers are included; native acceptance was performed on macOS.
+Double-click **run.command** on macOS, or run `./run.sh`. First launch needs uv and internet access to install the private Python environment. Local processing works offline once dependencies are installed. Windows and Linux launchers are included; native acceptance was performed on macOS.
 
 ## Daily use
 
@@ -13,6 +13,19 @@ Double-click **run.command** on macOS, or run `./run.sh`. First launch needs uv 
 The main screen shows active processing and the most recent batch started there. **Export history** opens past batches in a separate tab, including their export, retry, and panel editing actions.
 
 Each batch creates a new numbered run. Failed comics do not stop the others. Estimated boundaries export with a **Needs review** flag. Refreshing the browser does not interrupt a batch; restarting the app resumes interrupted work. **Stop** takes effect between processing operations. **Retry unfinished** preserves completed stages whose output hashes still match.
+
+## Auto color
+
+Auto color starts off. This checkout uses [Art Bot](https://github.com/goosnav/art-bot) as a pinned submodule. On another machine, clone Comic Maker with `--recurse-submodules` or run `git submodule update --init vendor/art-bot` before launching. The first color pass installs Art Bot’s separate locked environment with uv. Comic Maker’s usual black-and-white workflow works without the submodule.
+
+1. Turn on **Auto color** beside **Filters**. **Local** uses Art Bot’s offline Color page engine. Select a comic and open **Filters** to see a proof.
+2. Drag the grips or use the arrows to change the order. Red Sun uses a bicubic grid before Auto color by default. The widest detected panel sets the scale for the strip. Dithering can run independently. Newsprint starts off and follows Auto color when enabled.
+3. **Save filters**, then **Process comics**. Active steps above Auto color affect the entire drawing, including print files and regular slides. Art Bot colors the page once. Steps below Auto color apply to stylized panels and summaries. Ads and extra slides bypass all effects.
+4. Use **Edit colors** in the results or **Export history**. Select a layer and swatch, choose **Recolor**, or fix individual pieces with Art Bot’s tools. **Save & regenerate** updates only this comic in the original run. If coloring fails, the editor opens the prepared page. Try **Color page** locally or paint by hand. Art Bot’s own **Save** downloads a separate editable `.artbot` project.
+
+For the API version choose **Filters → Auto color → OpenAI (API key)**. Review the estimate and confirm each batch. Enter a key for that batch or launch with `OPENAI_API_KEY` set. Comic Maker keeps the key out of preferences, job history and exports. The strip planner can send panel images, visible lettering, detail crops and an initial color preview to OpenAI. The local engine paints the results. Filter previews, manual edits and automatic restart recovery never start paid requests. An interrupted paid run may need **Retry unfinished** and a new confirmation. Art Bot keeps its usual plan cache and spending ledger under `ARTBOT_HOME` or its default application data folder. A different prepared image can require another plan.
+
+Art Bot accepts pages up to 67,108,864 pixels. Drafts stay in the local `colors` directory under Comic Maker’s app data. Keep the original scan and run folder available to regenerate your exports.
 
 ## Export modes
 
@@ -52,7 +65,7 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 ## Print and social quality
 
 - The processor straightens tilted scans using the top and bottom edges of panel frames before it detects panels or cleans the page. The editor and exports use the same full-resolution, straightened scan.
-- **Print:** cleaned full page and comic-only crop, each as lossless PNG and TIFF. Both contain black ink and white paper at full source resolution. The crop encloses accepted panel boundaries with a small margin.
+- **Print:** cleaned full page and comic-only crop, each as lossless PNG and TIFF. Both retain the native dimensions of the page or crop before optional enlargement. Auto color exports RGB, and the default exports black and white. The crop encloses accepted panel boundaries with a small margin.
 - **DPI:** preserve source DPI, or use 600 when missing. Optional integer print enlargement increases DPI proportionally, preserving physical print size. It enlarges existing pixels; it cannot reconstruct missing scan detail.
 - **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
 - **Stylized carousel** uses the choices in **Filters** beside Export. Select a scan first to preview the first panel or summary. Click the lettering to see it at 100%, then drag to inspect nearby lines. **Save filters** remembers your choices for future batches. Cancel discards the draft.
@@ -69,9 +82,9 @@ Use the **Newsprint** and **Red Sun** checkboxes beside **Filters** to switch ei
 
 The earlier Scanned newsprint texture combines blank areas of a [Library of Congress newspaper scan](https://tile.loc.gov/storage-services/service/sgp/sgpbatches/batch_dlc_delancey_ver02/data/sn84024350/print2436/1896102601/0390.pdf) with fibers from [ambientCG Paper 006](https://ambientcg.com/view?id=Paper006) ([CC0](https://docs.ambientcg.com/license/)).
 
-**Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering affects gray pixels left by grid reduction. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
+**Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering right after the grid acts on the reduced pixels. It can also run with the grid turned off, or after color to dither the palette. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
 
-Filters affect only the drawn social panels and summaries. Print files, regular slides, ads and extra slides stay unchanged. Newsprint makes larger PNGs.
+With Auto color off, filters affect only the stylized social panels and summaries. Newsprint makes larger PNGs.
 
 **Use captions as image filenames** draws one random line per comic for the selected image collections. For example, a line of “Happy Friday!” produces “Happy Friday!.png” in the summaries folder. The app removes unsafe filename characters, shortens long lines and uses distinct names before adding (2), (3) and so on. Flat social images include a slide number. Retries keep the same choice. Source scans and numbered carousel filenames stay unchanged.
 
@@ -154,7 +167,7 @@ comic-maker-run-001/
 
 Multi-panel carousels include one summary in each version. A single-panel carousel uses the panel slide as its summary. `all-social` contains byte-identical copies of only the stylized slides and summaries. Regular slides stay in each comic’s `regular-carousel` folder. Prefixes distinguish comics; numbers preserve reading order. Duplicate comic names receive deterministic suffixes. Marked export folders are excluded from recursive discovery.
 
-Manifests and recipes use version 2, with completed stages and output hashes. Replacement files are prepared before successful exports are replaced. Older exports remain untouched and accessible through history. Saved cleanup preferences migrate; obsolete AI and exclusive-style preferences are discarded. AI colorization, vision recovery, providers, and request accounting have been removed.
+Manifests and recipes use version 2, with completed stages and output hashes. Replacement files are prepared before successful exports are replaced. Older exports remain untouched and accessible through history. Saved cleanup preferences migrate. Obsolete AI preferences cannot activate Auto color.
 
 ## Local state and CLI
 
@@ -172,11 +185,13 @@ Set `COMIC_MAKER_DATA` for isolated work. The server binds to loopback and check
 ./run.sh batch "/path/to/scans" --out "/path/to/exports" --settings settings.json
 ```
 
+For local color, add `"auto_color": true` to the settings JSON. The default `filter_order` is `["pixel_grid", "dither", "color", "newsprint"]`. Set `"color_mode": "api"` to use the strip planner. Paid CLI requests require both `OPENAI_API_KEY` and an explicit `--allow-paid-color` for that batch. Without that flag the API mode can only replay a saved plan.
+
 GUI and CLI share the same processing service. CLI runs create new numbered folders; automatic restart recovery belongs to the GUI queue. Exit code 0 means all images completed; 2 means missing inputs or incomplete results.
 
 ## Verification
 
-Run `./verify.sh` for processing, metadata, recovery, HTTP, CLI, and shutdown checks. Real browser interactions are implemented in `tests/browser_workflow.mjs`. See `VERIFICATION.md` for the executed checks and visual inspection record.
+Run `./verify.sh` for processing, metadata, recovery, HTTP, CLI, and shutdown checks. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_edges.py` with Chrome to check filters, Art Bot editing, the panel editor and downloads. See `VERIFICATION.md` for the executed checks and visual inspection record.
 
 The detector targets mostly rectangular bordered comics. Use one image per comic; split animated images and multi-page TIFFs before import. PDF and PSD inputs are not supported.
 

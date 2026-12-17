@@ -2,8 +2,11 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__"><title>Goosnav Comic Maker</title><link rel="stylesheet" href="/static/style.css">
 <meta name="comic-stock" content="__STOCK__">
+<link rel="icon" href="/static/icons/comic-strip.svg">
 <link rel="stylesheet" href="/static/fieldwork.css">
 <link rel="stylesheet" href="/static/comic-desk.css">
+<link rel="stylesheet" href="/static/color.css">
+<script src="/static/color.js" defer></script>
 <script src="/static/editor.js" defer></script><script src="/static/filters.js" defer></script><script src="/static/app.js" defer></script><script defer src="/static/comic-builtins.js"></script></head>
 <body data-page="__PAGE__">
 <header><a class="wordmark" href="/">GOOSNAV <span>COMIC MAKER</span></a><nav><a id="history-link" href="/history" target="_blank" rel="noopener">Export history</a><button id="settings-open">Settings</button><button id="quit">Quit</button></nav></header>
@@ -15,8 +18,9 @@
 <div class="destination"><label for="export-mode">Export</label><select id="export-mode"><option value="full">Full — all exports and per-comic folders</option><option value="batch">Batch — collection folders only</option><option value="minimal">Minimal — carousels + filtered pages</option><option value="single">Selected folders</option></select>
   <div id="slide-effects">
     <button id="filters-open" aria-haspopup="dialog">Filters</button>
-    <label class="check"><input id="quick-newsprint" type="checkbox">Newsprint</label>
+    <label class="check"><input id="quick-color" type="checkbox">Auto color<span id="quick-api" hidden> (OpenAI)</span></label>
     <label class="check"><input id="quick-grid" type="checkbox">Red Sun</label>
+    <label class="check"><input id="quick-newsprint" type="checkbox">Newsprint</label>
   </div>
 </div>
 <div class="destination" id="selected-outputs" role="group" aria-label="Folders to export" hidden>
@@ -61,13 +65,41 @@
 <dialog id="filters-dialog" aria-labelledby="filters-title">
   <form id="filters-form">
     <div class="dialog-heading">
-      <div><h2 id="filters-title">Filters</h2><p>Applies to stylized panels and summaries.</p></div>
+      <h2 id="filters-title">Filters</h2>
       <button type="button" data-close="filters-dialog" aria-label="Close filters">×</button>
     </div>
     <div class="filter-layout">
       <div class="filter-controls">
-        <section>
-          <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
+        <p id="order-help">Drag to reorder or use the arrows.</p>
+        <ol id="filter-order" aria-label="Processing order" aria-describedby="order-help">
+          <li data-step="pixel_grid">
+            <label class="check"><input id="pixel-grid" type="checkbox">Red Sun<span id="bicubic" hidden> (bicubic)</span></label>
+          </li>
+          <li data-step="dither">
+            <label for="dither">Dithering</label>
+            <select id="dither"><option value="none">None</option><option value="ordered">Ordered</option><option value="floyd">Floyd–Steinberg</option></select>
+          </li>
+          <li data-step="color">
+            <label class="check"><input id="auto-color" type="checkbox">Auto color</label>
+            <select id="color-mode" aria-label="Color engine"><option value="local">Local</option><option value="api">OpenAI (API key)</option></select>
+          </li>
+          <li data-step="newsprint">
+            <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
+          </li>
+        </ol>
+        <p class="hint" id="filter-scope"></p>
+        <section id="grid-section">
+          <h3>Red Sun pixel grid</h3>
+          <fieldset id="grid-options">
+            <div class="grid-widths">
+              <label>Panel width (px)<input id="panel-grid" type="number" min="16" max="16384" placeholder="Native"></label>
+              <label>Summary width (px)<input id="summary-grid" type="number" min="16" max="16384" placeholder="Native"></label>
+            </div>
+            <p class="hint" id="grid-hint"></p>
+          </fieldset>
+        </section>
+        <section id="paper-section">
+          <h3>Newsprint</h3>
           <fieldset id="paper-options">
             <label for="newsprint-style">Finish</label>
             <select id="newsprint-style">
@@ -94,18 +126,6 @@
             </fieldset>
             <label for="saturation"><span id="saturation-label">Bleed saturation</span> <output id="saturation-value" for="saturation"></output></label>
             <input id="saturation" type="range" min="0" max="300">
-          </fieldset>
-        </section>
-        <section>
-          <label class="check"><input id="pixel-grid" type="checkbox">Red Sun pixel grid</label>
-          <fieldset id="grid-options">
-            <div class="grid-widths">
-              <label>Panel width (px)<input id="panel-grid" type="number" min="16" max="16384" placeholder="Native"></label>
-              <label>Summary width (px)<input id="summary-grid" type="number" min="16" max="16384" placeholder="Native"></label>
-            </div>
-            <p class="hint">Lower widths give larger pixels. Leave blank for native size.</p>
-            <label for="dither">Dithering</label>
-            <select id="dither"><option value="none">None</option><option value="ordered">Ordered</option><option value="floyd">Floyd–Steinberg</option></select>
           </fieldset>
         </section>
       </div>
@@ -145,5 +165,30 @@
 <dialog id="slide-preview" aria-labelledby="slide-title">
   <div class="dialog-heading"><h2 id="slide-title">Stylized slide</h2><button type="button" data-close="slide-preview" aria-label="Close slide preview">×</button></div>
   <img id="large-slide" alt="Enlarged stylized panel slide">
+</dialog>
+<dialog id="color-confirm" aria-labelledby="confirm-title">
+  <form method="dialog" autocomplete="off">
+    <div class="dialog-heading"><h2 id="confirm-title">Color with OpenAI</h2></div>
+    <div class="color-body">
+      <p id="color-estimate"></p>
+      <p>Art Bot sends panels, visible lettering, detail crops and a color preview to OpenAI. Saved plans can be reused for free.</p>
+      <label for="color-key">OpenAI API key</label>
+      <input id="color-key" type="password" autocomplete="off" spellcheck="false">
+      <p class="hint" id="key-hint"></p>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" data-close="color-confirm">Cancel</button>
+      <button type="submit" value="send" class="primary">Send and color</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="color-editor" aria-labelledby="color-title">
+  <div class="dialog-heading"><h2 id="color-title">Edit colors</h2><button id="color-close" aria-label="Close color editor">×</button></div>
+  <iframe id="color-frame" title="Art Bot color editor"></iframe>
+  <div class="dialog-footer">
+    <span id="color-message" role="status"></span>
+    <button id="color-cancel">Cancel</button>
+    <button id="color-apply" class="primary" disabled>Save &amp; regenerate</button>
+  </div>
 </dialog>
 </body></html>

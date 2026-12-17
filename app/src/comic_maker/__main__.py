@@ -13,12 +13,14 @@ import re
 import urllib.request
 from pathlib import Path
 from .settings import Store, Settings, atomic_json
-from . import pipeline
+from . import coloring, pipeline
 
 def code_revision():
     root = Path(__file__).resolve().parents[2]
     files = sorted((root/'src/comic_maker').glob('*.py')) + sorted((root/'static').glob('*'))
     digest = hashlib.sha256()
+    # An idle launcher must pick up a newly initialized submodule.
+    digest.update(str((coloring.ART_BOT/'web/index.html').is_file()).encode())
     for path in files:
         if path.is_file():
             digest.update(str(path.relative_to(root)).encode())
@@ -55,6 +57,8 @@ def main():
     batch=sub.add_parser('batch');batch.add_argument('paths',nargs='+');batch.add_argument('--out',required=True)
     batch.add_argument('--settings',type=Path);batch.add_argument('--pattern')
     batch.add_argument('--json',action='store_true')
+    batch.add_argument('--allow-paid-color', action='store_true',
+                       help='Allow Art Bot to send panels and lettering to OpenAI using OPENAI_API_KEY for this batch')
     args=parser.parse_args();store=Store()
     if args.command=='batch':
         values=json.loads(args.settings.read_text()) if args.settings else store.settings().model_dump()
@@ -62,6 +66,7 @@ def main():
         if values.get('newsprint_style') in ('stock', 'press', 'original'):
             values.setdefault('paper_tone', 'warm')
         settings=Settings.model_validate(values)
+        key = os.environ.get('OPENAI_API_KEY', '') if args.allow_paid_color else None
         if settings.newsprint and settings.newsprint_style not in ('original', 'press'):
             settings.paper_seed = secrets.randbits(32)
         files,warnings=pipeline.discover(args.paths,settings)
@@ -76,7 +81,7 @@ def main():
         results=[]
         captions = pipeline.allocate_captions(settings, len(files))
         for number,(path,name,caption) in enumerate(zip(files,pipeline.allocate_names(files),captions),1):
-            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number,caption=caption))
+            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number,caption=caption,api_key=key))
             except Exception as exc: results.append({'source':str(path),'status':'failed','error':str(exc)})
         report={'results':results,'warnings':warnings,'output':str(root) if root else None}
         if args.json: print(json.dumps(report))

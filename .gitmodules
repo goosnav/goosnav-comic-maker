@@ -1,0 +1,3 @@
+[submodule "vendor/art-bot"]
+	path = vendor/art-bot
+	url = ../art-bot.git

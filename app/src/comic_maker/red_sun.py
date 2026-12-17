@@ -1,7 +1,7 @@
-"""Black-and-white grid processing adapted from Goosnav Red Sun core.py.
+"""Grid processing adapted from Goosnav Red Sun core.py.
 
-Reduce once with Lanczos, quantize to black or white, and leave enlargement
-to the carousel compositor. The original threshold remains the default.
+Keep the original monochrome Lanczos reduction and threshold by default.
+The bicubic treatment also handles color. The compositor performs enlargement.
 """
 import numpy as np
 from PIL import Image
@@ -25,21 +25,39 @@ def otsu_threshold(gray):
             best_variance, threshold = variance, i
     return threshold
 
-def process(image, grid_width=None, dither='none'):
-    gray = image.convert('L')
-    if grid_width and gray.width > grid_width:
-        gray = gray.resize((grid_width, max(1, round(gray.height * grid_width / gray.width))), Image.Resampling.LANCZOS)
+def process(image, grid_width=None, dither='none', *, bicubic=False):
+    # The original Red Sun treatment always works in monochrome. The bicubic
+    # grid can also follow Art Bot or paper, so keep those pixels in color.
+    if not bicubic or image.mode != 'RGB':
+        image = image.convert('L')
+    if grid_width and image.width > grid_width:
+        size = (grid_width, max(1, round(image.height * grid_width / image.width)))
+        image = image.resize(size, Image.Resampling.BICUBIC if bicubic else Image.Resampling.LANCZOS)
+    return quantize(image, dither)
+
+def quantize(image, dither):
+    color = image.mode == 'RGB'
+    if color and dither == 'none':
+        return image
     if dither == 'floyd':
-        return gray.convert('1', dither=Image.Dither.FLOYDSTEINBERG)
+        if color:
+            return image.convert('P', palette=Image.Palette.WEB, dither=Image.Dither.FLOYDSTEINBERG).convert('RGB')
+        return image.convert('1', dither=Image.Dither.FLOYDSTEINBERG)
     if dither == 'ordered':
         # A repeating 4x4 Bayer screen. Process each phase as a strided view
         # to avoid allocating a full-size threshold map for native grids.
         screen = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-        pixels = np.asarray(gray)
-        dots = np.empty_like(pixels, dtype=bool)
+        pixels = np.asarray(image)
+        dots = np.empty_like(pixels, dtype=np.uint8 if color else bool)
         for y, row in enumerate(screen):
             for x, level in enumerate(row):
-                dots[y::4, x::4] = pixels[y::4, x::4] >= 16 * level + 8
+                phase = pixels[y::4, x::4]
+                if color:
+                    # Six levels per channel, the same palette as Floyd above.
+                    table = ((np.arange(256) * 5 + 16 * level + 8) // 255 * 51).astype(np.uint8)
+                    dots[y::4, x::4] = table[phase]
+                else:
+                    dots[y::4, x::4] = phase >= 16 * level + 8
         return Image.fromarray(dots)
-    threshold = otsu_threshold(gray)
-    return gray.point(lambda p: 255 if p > threshold else 0, mode='1')
+    threshold = otsu_threshold(image)
+    return image.point(lambda p: 255 if p > threshold else 0, mode='1')

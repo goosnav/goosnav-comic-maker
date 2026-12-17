@@ -6,9 +6,11 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Literal
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 Collection = Literal['all-full-size-pages', 'all-social-carousels', 'all-social-summaries', 'all-book-prints', 'all-processed-pages', 'all-social']
+
+FILTER_ORDER = ['pixel_grid', 'dither', 'color', 'newsprint']
 
 class Settings(BaseModel):
     ink_strength: int = Field(50, ge=0, le=100)
@@ -16,6 +18,9 @@ class Settings(BaseModel):
     master_scale: int = Field(1, ge=1, le=4)
     canvas_width: Literal[2160] = 2160
     pixel_grid: bool = True
+    auto_color: bool = False
+    color_mode: Literal['local', 'api'] = 'local'
+    filter_order: list[str] = Field(default_factory=FILTER_ORDER.copy)
     dither: Literal['none', 'ordered', 'floyd'] = 'none'
     newsprint: bool = False
     newsprint_style: Literal['sunday', 'fine', 'daily', 'stock', 'press', 'original'] = 'sunday'
@@ -40,6 +45,18 @@ class Settings(BaseModel):
     caption_filenames: bool = False
     selected_outputs: list[Collection] | None = Field(None, min_length=1, max_length=6)
     single_output: Collection = 'all-full-size-pages'
+
+    @field_validator('filter_order')
+    @classmethod
+    def validate_order(cls, value):
+        if sorted(value) != sorted(FILTER_ORDER):
+            raise ValueError('Each filter and Auto color must appear exactly once.')
+        return value
+
+def migrate_dither(values):
+    # Until dithering had its own step, a disabled grid also disabled dither.
+    if 'filter_order' not in values and values.get('pixel_grid') is False:
+        values['dither'] = 'none'
 
 def data_root() -> Path:
     if os.environ.get('COMIC_MAKER_DATA'):
@@ -83,6 +100,7 @@ class Store:
     def settings(self):
         try:
             values = self.read('settings.json', {})
+            migrate_dither(values)
             if values.get('canvas_width') != 2160:
                 values = {**values, 'canvas_width': 2160}
             if 'paper_tone' not in values:

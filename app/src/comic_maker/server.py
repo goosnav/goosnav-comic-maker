@@ -12,12 +12,12 @@ from io import BytesIO
 from contextlib import asynccontextmanager
 from pathlib import Path
 from zipfile import ZipFile
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import Body, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
-from . import pipeline, imaging, __version__
+from . import coloring, pipeline, imaging, __version__
 from .drive import folder_link
 from .settings import Store, Settings, atomic_json
 from .jobs import Jobs
@@ -54,8 +54,21 @@ def derived_output(paths):
     first=Path(paths[0]).expanduser() if paths and isinstance(paths[0],str) else None
     return str(first if first.is_dir() else first.parent) if first and first.exists() else None
 
+
+def color_authorization(body, settings):
+    if not settings.auto_color or settings.color_mode != 'api':
+        return None
+    if body.get('color_consent') is not True:
+        raise ValueError('Confirm OpenAI color for this batch first.')
+    key = body.get('color_key') or os.environ.get('OPENAI_API_KEY', '')
+    if not isinstance(key, str) or len(key) > 2050 or '\0' in key:
+        raise ValueError('Invalid API key.')
+    return key.strip()
+
 def create_app(store=None,token=None):
     store=store or Store();token=token or secrets.token_urlsafe(32)
+    web = coloring.ART_BOT/'web'
+    has_editor = (web/'index.html').is_file()
     jobs=Jobs(store)
     @asynccontextmanager
     async def lifespan(app):
@@ -78,7 +91,8 @@ def create_app(store=None,token=None):
         response.headers['Cache-Control']='no-store'
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
-        response.headers['Content-Security-Policy']="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+        ancestors = "'self'" if request.url.path.startswith('/art-bot/') else "'none'"
+        response.headers['Content-Security-Policy']=f"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors {ancestors}"
         return response
 
     @app.exception_handler(ValueError)
@@ -108,6 +122,8 @@ def create_app(store=None,token=None):
     def state():
         session=store.read('session.json',{})
         return {'version':__version__,'settings':store.settings().model_dump(),
+                'color_key_available':bool(os.environ.get('OPENAI_API_KEY','').strip()),
+                'color_setup':None if has_editor else coloring.INSTALL,
                 'session':session,'jobs':jobs.list(),'default_output':derived_output(session.get('paths',[])) or str(Path.home()/'Pictures/Goosnav Exports')}
 
     @app.post('/api/settings')
@@ -150,9 +166,11 @@ def create_app(store=None,token=None):
 
     @app.post('/api/jobs')
     def start(body:dict):
-        settings=Settings.model_validate(body.get('settings',{}));store.save(settings.model_dump())
+        settings=Settings.model_validate(body.get('settings',{}))
+        key = color_authorization(body, settings)
         if not str(body.get('output','')).strip(): raise ValueError('Choose an export folder')
-        job=jobs.start(body.get('ids',[]),body['output'],settings)
+        job=jobs.start(body.get('ids',[]),body['output'],settings,api_key=key)
+        store.save(settings.model_dump())
         session=store.read('session.json',{});session['output']=str(Path(body['output']).expanduser().resolve());session['output_manual']=bool(body.get('manual'))
         atomic_json(store.root/'session.json',session)
         return job
@@ -171,18 +189,60 @@ def create_app(store=None,token=None):
         settings = Settings.model_validate(body.get('settings', {}))
         data = BytesIO()
         with jobs.image_lock:
-            slide = pipeline.filter_preview(store, body['preview'], body['boxes'], settings, body.get('summary', False))
+            slide, status = pipeline.filter_preview(store, body['preview'], body['boxes'], settings, body.get('summary', False))
             slide.save(data, format='PNG', compress_level=1)
-        return Response(data.getvalue(), media_type='image/png')
+        return Response(data.getvalue(), media_type='image/png', headers={'X-Color-Preview': status})
 
     @app.post('/api/preview/render')
     def render_preview(body:dict):
         with jobs.image_lock:
-            return pipeline.render_preview(store, body['preview'], body['boxes'], Settings.model_validate(body.get('settings',{})), body.get('selected',0))
+            settings = Settings.model_validate(body.get('settings',{}))
+            draft = None
+            if settings.auto_color and body.get('job'):
+                meta = pipeline.preview_meta(store, body['preview'])
+                draft = color_draft(body['job'], pipeline.source_id(Path(meta['source'])))
+            return pipeline.render_preview(store, body['preview'], body['boxes'], settings, body.get('selected',0), draft)
 
     @app.post('/api/jobs/{identifier}/regenerate')
     def regenerate(identifier:str, body:dict):
         return jobs.regenerate(identifier, body['source'], body.get('layout'))
+
+    def color_draft(job_id, source_id):
+        job = jobs.get(job_id)
+        settings = Settings.model_validate(job['settings'])
+        item = next((i for i in job['items'] if i['id'] == source_id), None)
+        if not item or not settings.auto_color:
+            raise ValueError('No color draft in this batch.')
+        if job['status'] in ('running', 'queued'):
+            raise ValueError('Wait for this batch to finish.')
+        return coloring.Draft(store, job['output'], item['source'], settings, job_id)
+
+    @app.get('/api/colors/{job_id}/{source_id}')
+    def open_colors(job_id:str, source_id:str):
+        coloring.require_engine()
+        draft = color_draft(job_id, source_id)
+        if not draft.meta:
+            raise ValueError('No drawing to edit. Fix the source file and retry.')
+        if draft.version:
+            return FileResponse(draft.current/'draft.artbot', media_type='application/json',
+                                headers={'X-Color-Version':draft.version})
+        # Even when the engine fails, the user can still paint the prepared scan.
+        return FileResponse(draft.input, media_type='image/png')
+
+    @app.post('/api/colors/{job_id}/{source_id}')
+    def save_colors(job_id:str, source_id:str, data:bytes = Body(media_type='application/octet-stream')):
+        # A JSON line and binary PNG avoid base64 expansion on full-resolution pages.
+        header, _, png = data.partition(b'\n')
+        change = json.loads(header)
+        if not isinstance(change, dict) or not png:
+            raise ValueError('Missing color project or rendered page.')
+        with jobs.image_lock, jobs.lock:
+            draft = color_draft(job_id, source_id)
+            jobs.check_upload(jobs.get(job_id))
+            if draft.meta.get('source') != pipeline.digest(jobs.source(source_id)):
+                raise ValueError('The scan changed. Save an editable project before closing.')
+            draft.edit(change['version'], change['project'], png)
+            return jobs.regenerate(job_id, source_id, color_only=True)
 
     @app.get('/api/jobs')
     def list_jobs(): return jobs.list()
@@ -224,9 +284,11 @@ def create_app(store=None,token=None):
         return FileResponse(path, media_type='text/plain')
 
     @app.post('/api/jobs/{identifier}/{action}')
-    def job_action(identifier:str,action:str):
+    def job_action(identifier:str,action:str,body:dict | None = None):
         if action=='cancel': return jobs.cancel(identifier)
-        if action=='resume': return jobs.resume(identifier)
+        if action=='resume':
+            settings = Settings.model_validate(jobs.get(identifier)['settings'])
+            return jobs.resume(identifier, color_authorization(body or {}, settings))
         raise ValueError('Unknown batch action')
 
     @app.get('/api/artifact/{job_id}/{source_id}/{name:path}')
@@ -320,5 +382,19 @@ def create_app(store=None,token=None):
         if app.state.stop: app.state.stop()
         return {'ok':True}
 
+    # Use the pinned Art Bot editor with its browser tools. Only swap its sample
+    # startup for our draft loader. Never mount the repository or its runtime.
+    if has_editor:
+        @app.get('/art-bot/editor.js')
+        def embedded_editor():
+            script = (web/'editor.js').read_text()
+            startup = 'await s.connect()\n  await s.startFiles()'
+            if startup not in script:
+                raise ValueError('Update the Art Bot submodule to the pinned revision.')
+            script = script.replace(startup, 'await openComic(s)')
+            return Response("import {openComic} from '/static/artbot-bridge.js'\n" + script,
+                            media_type='text/javascript')
+
+        app.mount('/art-bot', StaticFiles(directory=web, html=True), name='art-bot')
     app.mount('/static',StaticFiles(directory=STATIC),name='static')
     return app

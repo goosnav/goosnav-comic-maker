@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import cv2
 import numpy as np
-from PIL import Image, ImageOps, ImageCms
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageCms
 from .settings import Settings, atomic_bytes
 from .detector_base import Box
 from . import layout_base, newsprint, red_sun
@@ -38,12 +38,13 @@ def image_bytes(img, fmt='PNG', dpi=None):
     if fmt == 'TIFF':
         options['compression'] = 'group4' if img.mode == '1' else 'tiff_lzw'
     elif fmt == 'JPEG':
-        img = img.convert('L')
+        if img.mode != 'RGB':
+            img = img.convert('L')
         options.update(quality=100, subsampling=0)
     elif fmt == 'WEBP':
         img = img.convert('RGB')
         options['lossless'] = True
-    elif fmt == 'GIF':
+    elif fmt == 'GIF' and img.mode != 'RGB':
         img = img.convert('L')
     img.save(buf, fmt, **options)
     return buf.getvalue()
@@ -110,44 +111,122 @@ def resize_piece(piece, size, stylized=False):
     size = tuple(max(1, round(v)) for v in size)
     return piece.resize(size, Image.Resampling.NEAREST if stylized else Image.Resampling.LANCZOS)
 
-def finish_slide(frame, settings, stylized):
-    if stylized and settings.newsprint:
-        return newsprint.process(frame, style=settings.newsprint_style,
-                                 grain=settings.paper_grain, bleed=settings.color_bleed,
-                                 saturation=settings.saturation, paper_seed=settings.paper_seed,
-                                 paper_tone=settings.paper_tone)
-    return frame
+def filter_steps(settings, before=False):
+    """The source goes to Art Bot once. Remaining effects run on each slide."""
+    order = settings.filter_order
+    if settings.auto_color:
+        split = order.index('color')
+        order = order[:split] if before else order[split + 1:]
+    elif before:
+        return []
+    enabled = {'pixel_grid': settings.pixel_grid, 'dither': settings.dither != 'none',
+               'newsprint': settings.newsprint}
+    return [name for name in order if enabled.get(name)]
+
+def _paper(image, settings):
+    # The press uses several floating-point buffers. Keep its working sheet
+    # within slide dimensions even if paper was dragged above Auto color.
+    ink = image
+    if image.mode == 'RGB':
+        # Run the press on the dark linework. Apply the flat colors as a
+        # separate pigment so the press never turns the whole page gray.
+        r, g, b = image.split()
+        ink = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: min(255, 4 * v))
+    plate = ink
+    scale = min(2700 / max(plate.size), 2160 / min(plate.size))
+    if scale < 1:
+        plate = resize_piece(plate.convert('L'), (plate.width * scale, plate.height * scale))
+    # The procedural texture samples per unit of sheet width. Pad tall strips.
+    pad = max(0, plate.height // 8 - plate.width)
+    sheet = ImageOps.expand(plate, (0, 0, pad, 0), 'white') if pad else plate
+    printed = newsprint.process(sheet, style=settings.newsprint_style,
+                                grain=settings.paper_grain, bleed=settings.color_bleed,
+                                saturation=settings.saturation, paper_seed=settings.paper_seed,
+                                paper_tone=settings.paper_tone)
+    if pad:
+        printed = printed.crop((0, 0, *plate.size))
+    if printed.size != image.size:
+        printed = printed.resize(image.size, Image.Resampling.BICUBIC)
+        # Keep the original fine black strokes on the enlarged paper.
+        printed.paste('black', (0, 0, *image.size), ImageOps.invert(ink.convert('L')))
+    if image.mode == 'RGB':
+        pigments = ImageChops.add(image, ImageOps.invert(ink).convert('RGB'))
+        printed = ImageChops.multiply(printed, pigments)
+    return printed
+
+def _filter(image, steps, settings, grid_width):
+    for i, step in enumerate(steps):
+        if step == 'pixel_grid':
+            # A neighboring dither acts on the reduced values before thresholding.
+            method = settings.dither if steps[i+1:i+2] == ['dither'] else 'none'
+            if settings.auto_color or image.mode == 'RGB':
+                image = red_sun.process(image, grid_width, method, bicubic=True)
+            else:
+                image = red_sun.process(image, grid_width, method)
+        elif step == 'dither':
+            if i and steps[i-1] == 'pixel_grid':
+                continue
+            if image.mode == '1':
+                # Give the screen some edge tones even on a cleaned binary scan.
+                image = image.convert('L').filter(ImageFilter.GaussianBlur(.75))
+            image = red_sun.quantize(image, settings.dither)
+        elif step == 'newsprint':
+            image = _paper(image, settings)
+    return image
+
+def _filter_at_size(image, steps, settings, grid_width):
+    result = _filter(image, steps, settings, grid_width)
+    return result if result.size == image.size else resize_piece(result, image.size, True)
+
+def before_color(clean, boxes, settings):
+    """One consistent grid across panels, with native coordinates for edits."""
+    widest = max((b['w'] if isinstance(b, dict) else b.w for b in boxes), default=clean.width)
+    width = settings.panel_grid_width
+    if width:
+        width = round(width * clean.width / widest)
+    return _filter_at_size(clean, filter_steps(settings, before=True), settings, width)
+
+def _canvas(settings, stylized):
+    # Grid reduction normally precedes composition. Paper must span the entire
+    # sheet, so anything placed below it also runs on the composed slide.
+    steps = filter_steps(settings) if stylized else []
+    split = steps.index('newsprint') if 'newsprint' in steps else len(steps)
+    early, late = steps[:split], steps[split:]
+    mode = 'RGB' if settings.auto_color else '1' if early else 'L'
+    frame = Image.new(mode, (settings.canvas_width, settings.canvas_width * 5 // 4), 'white')
+    nearest = bool(early) or (stylized and 'pixel_grid' in filter_steps(settings, before=True))
+    return frame, early, late, nearest
+
+def _piece(image, steps, settings, width):
+    if settings.auto_color:
+        image = image if image.mode == 'RGB' else image.convert('RGB')
+    elif not steps or image.mode == 'RGB':
+        image = image.convert('L')
+    return _filter(image, steps, settings, width)
 
 def panel_canvas(piece, settings, stylized=False):
-    pixelated = stylized and settings.pixel_grid
-    if pixelated:
-        piece = red_sun.process(piece, settings.panel_grid_width, settings.dither)
-    else:
-        piece = piece.convert('L')
-    width, height = settings.canvas_width, settings.canvas_width * 5 // 4
-    frame = Image.new('1' if pixelated else 'L', (width, height), 255)
+    frame, early, late, nearest = _canvas(settings, stylized)
+    piece = _piece(piece, early, settings, settings.panel_grid_width)
+    width, height = frame.size
     scale = min(width * .95 / piece.width, height * .95 / piece.height)
-    piece = resize_piece(piece, (piece.width * scale, piece.height * scale), pixelated)
+    piece = resize_piece(piece, (piece.width * scale, piece.height * scale), nearest)
     frame.paste(piece, ((width-piece.width)//2, (height-piece.height)//2))
-    return finish_slide(frame, settings, stylized)
+    return _filter_at_size(frame, late, settings, settings.panel_grid_width)
 
 def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
     if shared_frame is not None and len(boxes) > 1:
         crop = crop_panel(art, shared_frame)
         grid = settings.model_copy(update={'panel_grid_width': settings.summary_grid_width})
         return panel_canvas(crop, grid, stylized), 'original crop'
-    width, height = settings.canvas_width, settings.canvas_width * 5 // 4
-    pixelated = stylized and settings.pixel_grid
-    frame = Image.new('1' if pixelated else 'L', (width, height), 255)
+    frame, early, late, nearest = _canvas(settings, stylized)
     layout = layout_base.choose_layout(boxes, settings.layout)
     placements, _ = layout_base.place(boxes, layout_base.row_plans(boxes)[layout])
-    factor = width / 1080
+    factor = frame.width / 1080
     for box, (x,y,w,h) in zip(boxes, placements):
-        piece = crop_panel(art, box)
-        piece = red_sun.process(piece, settings.summary_grid_width, settings.dither) if pixelated else piece.convert('L')
-        piece = resize_piece(piece, (w * factor, h * factor), pixelated)
+        piece = _piece(crop_panel(art, box), early, settings, settings.summary_grid_width)
+        piece = resize_piece(piece, (w * factor, h * factor), nearest)
         frame.paste(piece, (round(x*factor), round(y*factor)))
-    return finish_slide(frame, settings, stylized), layout
+    return _filter_at_size(frame, late, settings, settings.summary_grid_width), layout
 
 def thumbnail(img, edge=1400, pixelated=False):
     thumb = img.copy().convert('RGB')

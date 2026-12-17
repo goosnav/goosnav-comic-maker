@@ -3,6 +3,69 @@
 function showFilterSummary(values) {
   $('quick-newsprint').checked = !!values.newsprint;
   $('quick-grid').checked = values.pixel_grid ?? true;
+  $('quick-color').checked = !!values.auto_color;
+  $('quick-api').hidden = !values.auto_color || values.color_mode !== 'api';
+}
+
+function setupFilterOrder(list, update) {
+  const rows = [...list.children];
+  const order = () => [...list.children].map(row => row.dataset.step);
+  function arrange(steps) {
+    for (const [i, step] of steps.entries()) {
+      const row = rows.find(row => row.dataset.step === step);
+      list.append(row);
+      row.querySelector('[data-move="-1"]').disabled = i === 0;
+      row.querySelector('[data-move="1"]').disabled = i === rows.length - 1;
+    }
+  }
+  function move(row, position) {
+    const steps = order().filter(step => step !== row.dataset.step);
+    steps.splice(position, 0, row.dataset.step);
+    arrange(steps);
+    update();
+  }
+  for (const row of rows) {
+    const name = row.querySelector('label').textContent.split(' (')[0];
+    const grip = document.createElement('span');
+    grip.className = 'filter-grip';
+    grip.title = 'Drag to move ' + name;
+    row.prepend(grip);
+    for (const [direction, label, icon] of [[-1, 'up', '↑'], [1, 'down', '↓']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'filter-move';
+      button.dataset.move = direction;
+      button.textContent = icon;
+      button.setAttribute('aria-label', 'Move ' + name + ' ' + label);
+      button.onclick = () => {
+        move(row, order().indexOf(row.dataset.step) + direction);
+        (button.disabled ? row.querySelector('button:enabled') : button).focus();
+      };
+      row.append(button);
+    }
+  }
+  // Pointer capture keeps a drag working across the form, including on touch screens.
+  let moving;
+  list.onpointerdown = event => {
+    if (event.button !== 0 || !event.target.closest('.filter-grip')) return;
+    moving = event.target.closest('li');
+    moving.classList.add('moving');
+    list.setPointerCapture(event.pointerId);
+  };
+  list.onpointermove = event => {
+    if (!moving) return;
+    const y = event.clientY;
+    const positions = [...list.children].map(row => row.getBoundingClientRect());
+    const next = positions.findIndex(rect => y < rect.bottom);
+    const index = next < 0 ? rows.length - 1 : next;
+    if (list.children[index] !== moving) move(moving, index);
+  };
+  list.onlostpointercapture = () => {
+    moving?.classList.remove('moving');
+    moving = null;
+  };
+  const defaults = order();
+  return {order, reset: steps => arrange(steps || defaults)};
 }
 
 function setupFilters() {
@@ -11,12 +74,14 @@ function setupFilters() {
   const status = $('filter-status'), view = $('filter-view');
   let session, timer, currentUrl, drag;
 
-  for (const [id, key] of [['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid']]) {
+  const filters = setupFilterOrder($('filter-order'), update);
+  const controls = $('slide-effects').querySelectorAll('input,button');
+  for (const [id, key] of [['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid'], ['quick-color', 'auto_color']]) {
     $(id).onchange = act(async () => {
       const value = $(id).checked;
-      const controls = [$('quick-newsprint'), $('quick-grid'), $('filters-open')];
       controls.forEach(control => control.disabled = true);
       state.settings[key] = value;
+      showFilterSummary(state.settings);
       try {
         await api('/api/settings', {[key]:value}, {keepalive:true});
       } catch (error) {
@@ -30,10 +95,15 @@ function setupFilters() {
   }
 
   function draft() {
+    // Moving the grid above Auto color can hide an unfinished summary width.
+    const width = (id, saved) => $(id).validity.valid ? $(id).valueAsNumber || null : saved;
     return {
+      auto_color: $('auto-color').checked,
+      color_mode: $('color-mode').value,
+      filter_order: filters.order(),
       pixel_grid: $('pixel-grid').checked,
-      panel_grid_width: $('panel-grid').valueAsNumber || null,
-      summary_grid_width: $('summary-grid').valueAsNumber || null,
+      panel_grid_width: width('panel-grid', state.settings.panel_grid_width),
+      summary_grid_width: width('summary-grid', state.settings.summary_grid_width),
       dither: $('dither').value,
       newsprint: $('newsprint').checked,
       newsprint_style: $('newsprint-style').value,
@@ -85,7 +155,7 @@ function setupFilters() {
         headers:{'Content-Type':'application/json', 'X-Session':token},
         body:JSON.stringify({preview:s.meta.id, boxes:s.meta.boxes, settings:values, summary:view.value === 'summary'})
       });
-      if (!response.ok) throw Error((await response.json()).error || 'Preview failed.');
+      if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || 'Preview failed.');
       const blob = await response.blob();
       if (!active()) return;
       const url = URL.createObjectURL(blob);
@@ -97,12 +167,20 @@ function setupFilters() {
         URL.revokeObjectURL(currentUrl);
         currentUrl = image.src = url;
         image.hidden = zoom.disabled = false;
-        status.textContent = s.source.name;
+        const message = {
+          local: 'Local color draft',
+          pending: 'Preview without color. OpenAI runs only after confirmation.',
+          error: 'Color preview unavailable. Showing filters only.'
+        }[response.headers.get('X-Color-Preview')];
+        status.textContent = message ? message + ' · ' + s.source.name : s.source.name;
       } finally {
         if (url !== currentUrl) URL.revokeObjectURL(url);
       }
     } catch (error) {
-      if (active()) status.textContent = error.message;
+      if (active()) {
+        image.hidden = zoom.disabled = true;
+        status.textContent = error.message;
+      }
     } finally {
       s.busy = false;
       if (s.pending) render(s);
@@ -110,13 +188,27 @@ function setupFilters() {
   }
 
   function update() {
+    const color = $('auto-color').checked;
+    const order = filters.order();
+    const preGrid = color && order.indexOf('pixel_grid') < order.indexOf('color');
+    $('color-mode').hidden = $('color-mode').disabled = !color;
+    $('bicubic').hidden = !color;
+    $('filter-scope').textContent = color
+      ? 'Filters above Auto color apply to the whole page. Those below apply only to stylized panels and summaries.'
+      : 'Filters apply only to stylized panels and summaries.';
+    $('summary-grid').closest('label').hidden = $('summary-grid').disabled = preGrid;
+    $('grid-hint').textContent = preGrid
+      ? 'The widest panel sets the grid for the whole page.'
+      : 'Lower widths give larger pixels. Leave blank for native size.';
+    $('paper-section').hidden = !$('newsprint').checked;
+    $('grid-section').hidden = !$('pixel-grid').checked;
     for (const [id, enabled] of [
       ['paper-options', $('newsprint').checked],
       ['press-options', $('newsprint-style').value !== 'original'],
       ['grid-options', $('pixel-grid').checked]
     ]) $(id).hidden = $(id).disabled = !enabled;
     const earlierFinish = ['stock', 'press', 'original'].includes($('newsprint-style').value);
-    $('paper-limit').hidden = earlierFinish;
+    $('paper-limit').hidden = earlierFinish || (color && order.indexOf('newsprint') < order.indexOf('color'));
     $('saturation-label').textContent = earlierFinish && $('paper-tone').value === 'warm'
       ? 'Saturation' : 'Bleed saturation';
     $('saturation-value').value = $('saturation').value + '%';
@@ -137,6 +229,9 @@ function setupFilters() {
   form.oninput = update;
   $('filters-open').onclick = () => {
     const v = state.settings;
+    filters.reset(v.filter_order);
+    $('auto-color').checked = !!v.auto_color;
+    $('color-mode').value = v.color_mode ?? 'local';
     $('pixel-grid').checked = v.pixel_grid ?? true;
     $('panel-grid').value = v.panel_grid_width ?? '';
     $('summary-grid').value = v.summary_grid_width ?? '';

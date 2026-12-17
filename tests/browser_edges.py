@@ -202,6 +202,76 @@ def filter_checks(page):
     open_filters.click()
     expect(page.locator('#newsprint')).not_to_be_checked()
     expect(page.locator('#pixel-grid')).not_to_be_checked()
+    expect(page.locator('#auto-color')).not_to_be_checked()
+    expect(page.locator('#dither')).to_be_enabled()
+
+    def order():
+        return page.locator('#filter-order li').evaluate_all('rows => rows.map(row => row.dataset.step)')
+
+    assert order() == ['pixel_grid', 'dither', 'color', 'newsprint']
+    page.locator('#dither').select_option('floyd')
+    page.locator('#pixel-grid').check()
+    page.locator('#auto-color').check()
+    expect(page.locator('#color-mode')).to_have_value('local')
+    page.locator('#color-mode').select_option('api')
+    expect(page.locator('#summary-grid')).to_be_hidden()
+    page.get_by_role('button', name='Move Auto color down').press('Enter')
+    assert order() == ['pixel_grid', 'dither', 'newsprint', 'color']
+    page.locator('[data-step="color"] .filter-grip').drag_to(page.locator('[data-step="pixel_grid"] .filter-grip'))
+    assert order() == ['color', 'pixel_grid', 'dither', 'newsprint']
+    expect(page.locator('#summary-grid')).to_be_visible()
+    expect(page.locator('#filter-status')).to_contain_text('Preview without color', timeout=20000)
+    page.locator('#filters-save').click()
+    expect(page.locator('#filters-dialog')).to_be_hidden()
+    page.reload()
+    expect(page.locator('#quick-color')).to_be_checked()
+    open_filters.click()
+    expect(page.locator('#color-mode')).to_have_value('api')
+    assert order() == ['color', 'pixel_grid', 'dither', 'newsprint']
+    page.get_by_role('button', name='Move Auto color down').click()
+    page.locator('#filters-cancel').click()
+    open_filters.click()
+    assert order() == ['color', 'pixel_grid', 'dither', 'newsprint']
+    page.keyboard.press('Escape')
+    page.locator('#quick-color').uncheck()
+    expect(open_filters).to_be_enabled()
+
+
+def color_edit_check(page, output):
+    sample = Path(__file__).resolve().parents[1]/'vendor/art-bot/web/sample.png'
+    if not sample.is_file():
+        return
+    page.locator('details.paths summary').click()
+    page.locator('#paths').fill(str(sample))
+    page.locator('#scan').click()
+    expect(page.locator('#sources')).to_contain_text(sample.name)
+    page.locator('#output').fill(str(output))
+    page.locator('#export-mode').select_option('single')
+    page.locator('#quick-color').check()
+    page.locator('#process').click()
+    expect(page.locator('#color-confirm')).to_be_visible()
+    page.locator('#color-key').fill('discard-this-input')
+    page.locator('[data-close="color-confirm"]').click()
+    expect(page.locator('#color-key')).to_have_value('')
+    page.locator('#filters-open').click()
+    page.locator('#color-mode').select_option('local')
+    expect(page.locator('#filter-status')).to_contain_text('Local color draft', timeout=60000)
+    page.locator('#filters-save').click()
+    page.locator('#process').click()
+    edit = page.locator('button[data-colors]')
+    edit.click(timeout=60000)
+    exported = next(output.glob('*/all-full-size-pages/sample.png'))
+    initial = exported.read_bytes()
+    editor = page.frame_locator('#color-frame')
+    editor.locator('.layer button').first.click()
+    editor.locator('#palette [title^=flash]').first.click()
+    editor.locator('#recolor').click()
+    page.locator('#color-apply').click()
+    expect(page.locator('#jobs')).to_contain_text('Colors edited', timeout=30000)
+    assert initial != exported.read_bytes()
+    edit.click()
+    expect(page.locator('#color-apply')).to_be_enabled()
+    page.locator('#color-cancel').click()
 
 
 def download_check(page, output, source):
@@ -256,6 +326,8 @@ def main():
                         page = browser.new_page(viewport={'width': w, 'height': h})
                         editor_checks(page, f'http://127.0.0.1:{sock.getsockname()[1]}', source)
                         filter_checks(page)
+                        if w == 1440:
+                            color_edit_check(page, work/'color-test')
                         if w == 390:
                             download_check(page, work/'downloads-test', source)
                         page.close()

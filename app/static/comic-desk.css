@@ -199,3 +199,46 @@ dialog::backdrop { background: #2224; }
   #drive-options > * { grid-column:1/-1; }
   .destination:has(#output:not([type=hidden])) > button { grid-column:1/-1; }
 }
+
+/* The grip and both move buttons follow their filter through the stack. */
+#filter-order { margin:4px 0; padding:0; list-style:none; border:1px solid var(--line); }
+#filter-order li { display:flex; align-items:center; gap:4px; padding:3px 4px 3px 0; min-height:30px; background:var(--chrome); }
+#filter-order li + li { border-top:1px solid var(--line); }
+#filter-order label { margin-right:auto; font-weight:400; white-space:nowrap; }
+#filter-order select { width:42%; margin:0; }
+#filter-order li:has(#auto-color:checked), #filter-order li.moving { background:var(--fw-selection); }
+#filter-order li.moving { outline:2px solid var(--accent); outline-offset:-2px; }
+#filter-order .filter-move { min-width:24px; padding:1px 4px; }
+.filter-grip {
+  display:grid; place-items:center; align-self:stretch; flex:none; width:24px;
+  cursor:grab; touch-action:none; user-select:none;
+}
+.filter-grip::before {
+  content:""; width:8px; height:12px;
+  background:radial-gradient(circle,var(--muted) 1px,transparent 1.5px) 0 0 / 4px 4px;
+}
+.filter-grip:active { cursor:grabbing; }
+.filter-controls section { border-top:1px solid var(--line); margin-top:7px; padding-top:7px; }
+.filter-controls h3 { margin:0; }
+.filter-proof { position:sticky; top:7px; align-self:start; }
+#filters-dialog { scroll-padding-bottom:54px; }
+#filters-dialog .dialog-footer { position:sticky; bottom:0; z-index:1; }
+#filters-dialog:has(#filter-window[hidden]) { width:min(410px,94vw); }
+#filters-dialog:has(#filter-window[hidden]) .filter-layout { grid-template-columns:minmax(0,1fr); }
+#filters-dialog:has(#filter-window[hidden]) .filter-tools { display:none; }
+@media (min-width:761px) {
+  .filter-layout { grid-template-columns:minmax(306px,.84fr) minmax(0,1.16fr); }
+}
+@media (max-width:760px) {
+  #slide-effects { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .filter-layout { grid-template-columns:minmax(0,1fr); }
+  .filter-proof { position:static; }
+  #filter-window { height:clamp(165px,24dvh,320px); }
+  #filter-order .filter-move, .filter-grip { min-width:36px; min-height:44px; }
+}
+@media (max-width:380px) {
+  #filter-order .filter-move { min-width:30px; }
+  #filter-order .filter-grip { min-width:22px; width:22px; }
+  #filter-order label { white-space:normal; }
+  #filter-order select { flex:none; width:126px; }
+}
