@@ -6,11 +6,22 @@
 <link rel="stylesheet" href="/static/fieldwork.css">
 <link rel="stylesheet" href="/static/comic-desk.css">
 <link rel="stylesheet" href="/static/color.css">
+<link rel="stylesheet" href="/static/suite.css">
+<script src="/static/color-tools.js" defer></script>
 <script src="/static/color.js" defer></script>
-<script src="/static/editor.js" defer></script><script src="/static/filters.js" defer></script><script src="/static/app.js" defer></script><script defer src="/static/comic-builtins.js"></script></head>
+<script src="/static/editor.js" defer></script><script src="/static/filters.js" defer></script><script src="/static/app.js" defer></script><script defer src="/static/comic-builtins.js"></script>
+<script src="/static/suite.js" defer></script></head>
 <body data-page="__PAGE__">
-<header><a class="wordmark" href="/">GOOSNAV <span>COMIC MAKER</span></a><nav><a id="history-link" href="/history" target="_blank" rel="noopener">Export history</a><button id="settings-open">Settings</button><button id="quit">Quit</button></nav></header>
-<main>
+<header id="maker-bar">
+  <span class="wordmark">GOOSNAV <span>COMIC MAKER</span></span>
+  <nav id="maker-nav" aria-label="Makers" hidden>
+    <button type="button" data-maker="comic" aria-controls="comic-panel" aria-pressed="true"><img src="/static/icons/comic-strip.svg" width="16" height="16" alt="">Comic Maker</button>
+    <button type="button" data-maker="cards" aria-controls="cards-panel" aria-pressed="false"><img src="/makers/icons/playing-cards.svg" width="16" height="16" alt="">Card Maker</button>
+    <button type="button" data-maker="book" aria-controls="book-panel" aria-pressed="false"><img src="/makers/icons/open-book.svg" width="16" height="16" alt="">Book Maker</button>
+  </nav>
+  <nav id="comic-actions" aria-label="Comic Maker actions"><a id="history-link" href="/history" target="_blank" rel="noopener">Export history</a><button id="settings-open">Settings</button><button id="quit">Quit</button></nav>
+</header>
+<main id="comic-panel" aria-label="Comic Maker">
 <div id="notice" role="status" hidden></div>
 <section class="import"><h1>Process comics</h1><div class="import-bar"><button id="add-folder">Choose folder</button><button id="add-files">Choose files</button><label class="check"><input id="recursive" type="checkbox" checked> Include subfolders</label></div>
 <details class="paths"><summary>Paste paths</summary><label for="paths">One file or folder per line</label><textarea id="paths" rows="3" spellcheck="false"></textarea><button id="scan">Read files</button></details>
@@ -59,6 +70,8 @@
 </div>
 <section class="batches" id="export-results" hidden><div class="section-heading" id="export-heading"><h2>Current exports</h2></div><div id="jobs"></div></section>
 </main>
+<iframe id="cards-panel" class="maker-frame" title="Card Maker" data-src="/makers/cards/" hidden></iframe>
+<iframe id="book-panel" class="maker-frame" title="Book Maker" data-src="/makers/book/" hidden></iframe>
 <dialog id="settings-dialog"><form id="settings-form"><div class="dialog-heading"><h2>Settings</h2><button type="button" data-close="settings-dialog" aria-label="Close settings">×</button></div>
 <div class="settings-grid"><section><h3>Scan cleanup</h3><label for="ink-strength">Ink strength <output id="ink-value">50</output></label><input id="ink-strength" type="range" min="0" max="100" value="50"><p class="hint">Higher values retain fainter pencil strokes.</p><label for="cleanup">Dust removal <output id="cleanup-value">20</output></label><input id="cleanup" type="range" min="0" max="100" value="20"><label for="master-scale">Print enlargement</label><select id="master-scale"><option value="1">Native resolution</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select><p class="hint">Native resolution retains all scan detail. Enlargement keeps the same print size.</p></section>
 <section><h3>Files</h3><label for="pattern">Filename filter</label><input id="pattern" value="*" placeholder="*raw*"></section></div><div class="dialog-footer"><button type="submit" class="primary">Save settings</button></div></form></dialog>
@@ -70,7 +83,10 @@
     </div>
     <div class="filter-layout">
       <div class="filter-controls">
-        <p id="order-help">Drag to reorder or use the arrows.</p>
+        <div class="filter-endpoint">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 4h12l-6 9z"/></svg>
+          Start <span id="order-help">Drag to reorder or use the arrows.</span>
+        </div>
         <ol id="filter-order" aria-label="Processing order" aria-describedby="order-help">
           <li data-step="pixel_grid">
             <label class="check"><input id="pixel-grid" type="checkbox">Red Sun<span id="bicubic" hidden> (bicubic)</span></label>
@@ -87,6 +103,13 @@
             <label class="check"><input id="newsprint" type="checkbox">Newsprint</label>
           </li>
         </ol>
+        <div class="filter-endpoint">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M2 15V2h12v9H2" fill="white" stroke="currentColor"/>
+            <path fill="currentColor" d="M2 2h3v3H2zM8 2h3v3H8zM5 5h3v3H5zM11 5h3v3h-3zM2 8h3v3H2zM8 8h3v3H8z"/>
+          </svg>
+          Finish
+        </div>
         <p class="hint" id="filter-scope"></p>
         <section id="grid-section">
           <h3>Red Sun pixel grid</h3>
@@ -101,7 +124,7 @@
         <section id="paper-section">
           <h3>Newsprint</h3>
           <fieldset id="paper-options">
-            <label for="newsprint-style">Finish</label>
+            <label for="newsprint-style">Paper finish</label>
             <select id="newsprint-style">
               <option value="sunday">Sunday comics</option>
               <option value="fine">Fine print</option>
@@ -171,7 +194,7 @@
     <div class="dialog-heading"><h2 id="confirm-title">Color with OpenAI</h2></div>
     <div class="color-body">
       <p id="color-estimate"></p>
-      <p>Art Bot sends panels, visible lettering, detail crops and a color preview to OpenAI. Saved plans can be reused for free.</p>
+      <p id="color-disclosure"></p>
       <label for="color-key">OpenAI API key</label>
       <input id="color-key" type="password" autocomplete="off" spellcheck="false">
       <p class="hint" id="key-hint"></p>
@@ -184,11 +207,26 @@
 </dialog>
 <dialog id="color-editor" aria-labelledby="color-title">
   <div class="dialog-heading"><h2 id="color-title">Edit colors</h2><button id="color-close" aria-label="Close color editor">×</button></div>
+  <div id="color-tools" class="toolbar" hidden>
+    <div role="group" aria-label="Draft">
+      <button type="button" id="color-regenerate" title="Replace automatic colors locally. Manual edits stay. Undo restores the draft.">Regenerate</button>
+      <button type="button" id="color-refine" aria-haspopup="dialog">Needs work</button>
+      <button type="button" id="color-undo">Undo</button>
+      <button type="button" id="color-more" aria-expanded="false" title="Art Bot settings, palettes and export" hidden>More</button>
+    </div>
+    <div role="group" aria-label="Paint">
+      <button type="button" id="color-select" aria-pressed="false">Select</button>
+      <button type="button" id="color-bucket" aria-pressed="false" title="Preview a fill inside a shape">Bucket</button>
+      <button type="button" id="color-brush" aria-pressed="false" title="Paint with the chosen color beneath the ink">Brush</button>
+      <input type="color" id="color-swatch" aria-label="Paint color" title="Paint color">
+      <label>Size <input type="number" id="color-size" min="1" max="256" aria-label="Brush size in pixels"> px</label>
+    </div>
+  </div>
   <iframe id="color-frame" title="Art Bot color editor"></iframe>
   <div class="dialog-footer">
     <span id="color-message" role="status"></span>
     <button id="color-cancel">Cancel</button>
-    <button id="color-apply" class="primary" disabled>Save &amp; regenerate</button>
+    <button id="color-apply" class="primary" disabled>Save &amp; update exports</button>
   </div>
 </dialog>
 </body></html>

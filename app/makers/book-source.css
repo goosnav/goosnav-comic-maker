@@ -1,0 +1,178 @@
+/* Both book editors use the same Fieldwork window, proof mat, and command row. */
+dialog.book-art-dialog {
+  width: min(900px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  font: 12px/16px var(--face);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.book-art-dialog > .titlebar h2 {
+  flex: none;
+  margin: 0;
+  font: inherit;
+}
+.book-art-dialog > .titlebar h2:focus { outline: none; }
+.book-art-dialog > .titlebar [data-name] {
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: none;
+}
+.book-art-dialog summary { cursor: pointer; }
+.book-art-dialog :is(.bs-stage, .drawing-stage) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px;
+  background: var(--pale);
+}
+.book-art-dialog :is([data-sheet], [data-surface]) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+  background-color: white;
+  box-shadow: 0 1px 3px #0004;
+}
+.book-art-dialog :is(footer, .drawing-footer) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 7px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+}
+.book-art-dialog :is(footer, .drawing-footer) p {
+  flex: 1 1 170px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 16px;
+}
+.bs-settings { border-bottom: 1px solid var(--line); }
+.bs-settings > summary {
+  padding: 4px 8px;
+  background: var(--fw-heading-bg);
+  box-shadow: inset 0 1px var(--light);
+}
+.bs-tools, .bs-coordinates, .bs-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.bs-tools, .bs-coordinates {
+  gap: 6px 10px;
+  padding: 6px 8px;
+}
+.bs-tools label, .bs-coordinates label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.bs-tools input[type=number], .bs-coordinates input[type=number] { width: 65px; }
+.bs-main {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: clamp(250px, 56dvh, 560px);
+  border-bottom: 1px solid var(--line);
+}
+.bs-main > aside {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--fw-rail);
+}
+.bs-main aside label { display: grid; gap: 4px; }
+.bs-main aside select { width: 100%; }
+.bs-actions > button { flex: 1; }
+.bs-coordinates > span { color: var(--muted); }
+
+dialog.book-drawing-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(740px, calc(100dvh - 24px));
+}
+.book-drawing-dialog .drawing-controls {
+  padding: 6px 8px;
+  border-color: var(--line);
+  background: var(--fw-rail);
+}
+.book-drawing-dialog .drawing-stage { flex: 1 0 185px; }
+.book-drawing-dialog [data-surface][data-view=ink] {
+  background-image: conic-gradient(#e8e8e8 25%, transparent 0 50%, #e8e8e8 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.book-drawing-dialog [data-loupe] {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  width: 144px;
+  max-width: 34%;
+  height: auto;
+  pointer-events: none;
+  border: 1px solid var(--ink);
+  box-shadow: 0 1px 3px #0004;
+}
+.book-drawing-dialog [data-loupe].drawing-loupe-left { right: auto; left: 8px; }
+
+@media (max-width: 650px), (pointer: coarse) {
+  dialog.book-art-dialog .titlebar .fw-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .book-art-dialog button, .book-art-dialog select,
+  .book-art-dialog input:not([type=checkbox]), .book-art-dialog summary {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .book-art-dialog :is(input:not([type=checkbox]), select) { font-size: 16px; }
+  .book-drawing-dialog .drawing-tools :is(input[type=number], input[type=color]) { min-height: 44px; }
+  .book-art-dialog details > summary { align-content: center; }
+  .book-art-dialog label:has(input[type=checkbox]) { min-height: 44px; }
+}
+@media (max-width: 650px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  dialog.book-art-dialog {
+    width: calc(100vw - 8px);
+    max-height: calc(100dvh - 8px);
+  }
+  .book-art-dialog :is(footer, .drawing-footer) p { flex-basis: 100%; }
+  .book-art-dialog :is(footer, .drawing-footer) { justify-content: flex-end; }
+  .bs-main {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto clamp(190px, 40dvh, 350px);
+  }
+  .bs-main > aside {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .bs-main aside label { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .bs-main aside select { flex: 1; width: auto; min-width: 0; }
+  .bs-actions { grid-column: 1 / -1; }
+  .bs-tools, .bs-coordinates { gap: 6px 8px; }
+  .bs-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bs-coordinates > span { grid-column: 1 / -1; }
+  .bs-coordinates label { justify-content: space-between; }
+  .bs-coordinates input[type=number] { width: 68px; }
+  dialog.book-drawing-dialog[open] { height: calc(100dvh - 8px); }
+  .book-drawing-dialog .drawing-stage { flex-basis: clamp(195px, 40dvh, 350px); }
+  .book-drawing-dialog .drawing-footer { justify-content: space-between; }
+}

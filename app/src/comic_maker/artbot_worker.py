@@ -1,6 +1,6 @@
 """Run in the Art Bot submodule's locked environment, one prepared page at a time."""
 import argparse
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -19,26 +19,36 @@ from artbot.flat_roles import DEFAULTS
 from artbot.harness import Studio
 
 
-def color_strip(home, request, consent):
-    # The same quote, source-bound ticket, cache and spend ledger as Color strip.
-    quote = strip.process(home, {**request, 'action': 'preview'})
-    if not quote['available']:
+def paid_color(home, request, consent, *, luna=False):
+    # Each engine binds its quote to the source and checks the shared ledger.
+    engine = strip
+    if luna:
+        try:
+            from artbot import hosted
+        except ImportError:
+            raise ValueError('For Luna, run git submodule update --init vendor/art-bot and reopen Comic Maker.') from None
+        engine = hosted
+    quote = engine.process(home, {**request, 'action': 'preview'})
+    if not luna and not quote['available']:
         raise ValueError('Strip allowance reached for this page. Try local color.')
     key = os.environ.pop('OPENAI_API_KEY', '').strip() if consent else ''
-    pay = bool(quote['requests'] and key)
+    needs_key = not quote['cached'] if luna else bool(quote['requests'])
+    pay = bool(needs_key and key)
     if pay:
         openai_review.configure(key)
-    elif quote['requests'] and not quote['canReuse']:
+    elif needs_key and not quote.get('canReuse'):
         if consent:
             raise ValueError('Enter an API key, set OPENAI_API_KEY or use local color.')
         raise ValueError('Confirm the OpenAI request before coloring this page.')
-    return strip.process(home, {
+    # Hosted accepts dollars, the strip planner accepts millionths of a dollar.
+    limit = quote['estimate'] if luna else round(quote['estimate'] * 1_000_000)
+    return engine.process(home, {
         **request, 'action': 'paint', 'ticket': quote['ticket'], 'consent': pay,
-        'limit': round(quote['estimate'] * 1_000_000) if pay else 0,
+        'limit': limit if pay else 0,
     })
 
 
-def save_draft(name, raw, output, request, result):
+def save_draft(name, raw, output, request, result, *, card=False):
     if not result['layers']:
         raise ValueError('No paintable regions found. Check the panel outlines.')
     if result['hash'] != request['hash'] or not result['quality'].get('protected'):
@@ -62,8 +72,11 @@ def save_draft(name, raw, output, request, result):
             flat[start:start + length] = color
     # Art Bot's default multiply finish preserves ink, paper and prefilters.
     cv2.multiply(original, paint, dst=paint, scale=1 / 255)
+    output.mkdir(exist_ok=True, parents=True)
+    Image.fromarray(paint).save(output / 'composite.png')
     project = {
-        **request, 'version': 1, 'name': name, 'width': width, 'height': height,
+        'image': request['image'], 'hash': request['hash'],
+        'version': 1, 'name': name, 'width': width, 'height': height,
         'transform': {'scaleX': 1, 'scaleY': 1, 'offsetX': 0, 'offsetY': 0},
         'panels': result['panels'], 'panelClip': result['clip'], 'layers': result['layers'],
         'barriers': [], 'protected': [], 'annotations': [], 'decisions': [], 'regions': [],
@@ -75,29 +88,46 @@ def save_draft(name, raw, output, request, result):
             **{k: result[k] for k in ('revision', 'summary', 'strokes', 'quality')},
         },
     }
-    output.mkdir(exist_ok=True, parents=True)
+    if card:
+        # Browser Rebuild page and Another pass must retain the borderless crop.
+        project['manualPanels'] = result['panels']
     with (output / 'draft.artbot').open('w', encoding='utf-8') as stream:
         json.dump(project, stream, separators=(',', ':'), allow_nan=False)
-    Image.fromarray(paint).save(output / 'composite.png')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('mode', choices=['local', 'api'])
+    parser.add_argument('mode', choices=['local', 'api', 'luna'])
     parser.add_argument('--consent', action='store_true')
+    parser.add_argument('--card', action='store_true')
     args = parser.parse_args(argv)
+    if args.mode == 'luna' and not args.card:
+        raise ValueError('Luna produces a standalone card image.')
     raw = args.source.read_bytes()
     request = {'image': 'data:image/png;base64,' + b64encode(raw).decode(),
                'hash': sha256(raw).hexdigest()}
     home = Path(os.getenv('ARTBOT_HOME', Path.home() / 'Library/Application Support/Goosnav Art Bot'))
-    if args.mode == 'api':
+    if args.card and args.mode != 'luna':
+        # A cropped illustration has no comic frame. Both renderers accept a
+        # manual panel, at different positions in their native request shapes.
+        with Image.open(BytesIO(raw)) as page:
+            panel = {'panels': [[0, 0, *page.size]]}
+        request.update(panel if args.mode == 'api' else {'options': panel})
+    if args.mode != 'local':
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        result = color_strip(home, request, args.consent)
+        result = paid_color(home, request, args.consent, luna=args.mode == 'luna')
+        if args.mode == 'luna':
+            if result['hash'] != request['hash']:
+                raise ValueError('Luna returned a different drawing.')
+            args.output.mkdir(exist_ok=True, parents=True)
+            png = b64decode(result['image'].split(',', 1)[1], validate=True)
+            (args.output / 'composite.png').write_bytes(png)
+            return
     else:
         result = Studio(home).run('flats', request)
-    save_draft(args.source.name, raw, args.output, request, result)
+    save_draft(args.source.name, raw, args.output, request, result, card=args.card)
 
 
 if __name__ == '__main__':

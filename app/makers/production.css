@@ -1,0 +1,60 @@
+.production-tabs {
+  display: flex; align-items: center; flex: 0 0 auto; flex-wrap: wrap; gap: 4px 10px;
+  min-height: 29px; padding: 0 7px; border-bottom: 1px solid var(--line); background: var(--chrome);
+}
+.production-tabs > h2 { margin: 0; font: bold 14px/18px var(--face); }
+.production-tabs > .app-version { margin-left: -7px; font: 11px/14px var(--face); color: var(--muted); }
+.production-editions { display: flex; align-self: stretch; align-items: stretch; gap: 1px; }
+.production-editions button {
+  min-width: 0; padding: 3px 8px; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; font: 12px/16px var(--face);
+}
+.production-editions button:hover { background: var(--fw-selection); }
+.production-editions button[aria-pressed=true] { font-weight: bold; color: var(--accent); background: var(--paper); box-shadow: inset 0 -2px var(--accent); }
+.production-panel{min-height:0;flex:1;overflow:auto}
+.production-panel[hidden]{display:none!important}
+.production-panel.project-editor>*{height:100%}
+.production-panel:not(.project-editor)>p{margin:12px}
+.production-frame{display:block;border:0;width:100%;height:100%;min-height:min(70vh,540px)}
+#workspace-paint.active,#workspace-comic.active,#workspace-frame.active,#workspace-engine.active,#workspace-animation.active{display:flex;flex-direction:column}
+@media(min-width:651px) {
+  :is(#workspace-engine,#workspace-animation) > iframe { flex: 1; min-height: 0; height: 0; }
+}
+
+@media(max-width:650px) {
+  .production-tabs, #workspace-paint > .production-tabs { column-gap: 6px; min-height: 36px; padding: 0 4px; }
+  .production-tabs:has(.production-editions) { flex-wrap: nowrap; }
+  .production-tabs:has(.production-editions) > h2 { flex: none; font-size: 13px; line-height: 14px; }
+  .production-tabs:has(.production-editions) > h2 span { display: block; font-size: 11px; font-weight: normal; }
+  .production-tabs > .app-version { display: none; }
+  .production-editions { flex: 1; gap: 0; }
+  .production-editions button, .production-tabs > button, .production-tabs > a { min-height: 44px; }
+  .production-editions button { flex: 1 1 auto; padding: 2px 4px; }
+  .cm-toolbar, .fr-toolbar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; padding:3px; }
+  :is(.cm-toolbar,.fr-toolbar) > :is(button,select) { min-width:0; min-height:44px; width:100%; padding-inline:3px; }
+  :is(.cm-toolbar,.fr-toolbar) [data-ref=asset]:empty { display:none; }
+  .cm-toolbar:has([data-ref=asset] option) [data-action=import], .fr-toolbar:has([data-ref=asset]:empty) [data-action=workspace] { grid-column:1/-1; }
+  .fr-toolbar [data-action=open] { grid-area:1 / 1; }
+  .fr-toolbar [data-action=no-media] { grid-area:1 / 2; }
+  .cm-main, .fr-main { display:flex; flex-direction:column; }
+  .cm-main > main { order:-1; }
+  .cm-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .cm-tabs button { min-width:0; padding-inline:2px; white-space:normal; }
+  .cm-stage:has(canvas[hidden]) { min-height:0; }
+  .cm-stage:has(canvas[hidden]) .cm-empty { padding:13px 4px; }
+  .cm-stage canvas, .fr-stage canvas { max-height:49dvh; max-width:100%; width:auto; }
+  .cm-stage, .fr-stage { min-height:0; padding:5px; }
+  .cm-main fieldset > button { width:100%; }
+  .cm-main fieldset:has([data-action=detect]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
+  .cm-main fieldset:has([data-action=detect]) > :is(ol,p,[data-action=whole]) { grid-column:1/-1; }
+  .cm-panels li button { min-width:44px; }
+  .cm-main fieldset:has([data-action=png]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
+  .cm-main fieldset:has([data-action=png]) p { grid-column:1/-1; }
+  .fr-timeline { display:grid; grid-template-columns:auto minmax(40px,1fr) auto; }
+  .fr-timeline input { min-width:0; width:100%; min-height:44px; }
+  .fr-export > button { flex:1 1 0; min-width:0; padding-inline:3px; }
+  .fr-preset > :is(input,select) { min-height:44px; }
+  .fr-preset > button { flex:1 1 28%; }
+  .fr-controls summary { min-height:44px; align-content:center; }
+  .fr-fields label > :is(select,input:not([type=checkbox]),textarea) { min-height:44px; }
+}

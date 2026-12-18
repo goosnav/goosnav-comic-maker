@@ -18,6 +18,8 @@ from . import coloring, pipeline
 def code_revision():
     root = Path(__file__).resolve().parents[2]
     files = sorted((root/'src/comic_maker').glob('*.py')) + sorted((root/'static').glob('*'))
+    files += sorted(path for path in (root/'makers').rglob('*')
+                    if path.suffix in {'.html', '.js', '.mjs', '.css'})
     digest = hashlib.sha256()
     # An idle launcher must pick up a newly initialized submodule.
     digest.update(str((coloring.ART_BOT/'web/index.html').is_file()).encode())
@@ -35,6 +37,21 @@ def lock_instance(lease):
     else:
         import fcntl
         fcntl.flock(lease.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+
+
+def bind_gui(sock, store, port=0):
+    # IndexedDB drafts belong to a browser origin, including its port. Prefer
+    # the last local port on relaunch, but never displace a different service.
+    if not port:
+        last = store.read('instance.json', {}).get('port')
+        if isinstance(last, int) and 1024 <= last <= 65535:
+            try:
+                sock.bind(('127.0.0.1', last))
+                return last
+            except OSError:
+                pass
+    sock.bind(('127.0.0.1', port))
+    return sock.getsockname()[1]
 
 def stop_idle_instance(url):
     with urllib.request.urlopen(url+'/api/state', timeout=5) as response:
@@ -126,7 +143,7 @@ def main():
             if not getattr(args,'no_browser',False): webbrowser.open(url)
             return 0
     sock=socket.socket();sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-    sock.bind(('127.0.0.1',getattr(args,'port',0)));port=sock.getsockname()[1]
+    port = bind_gui(sock, store, getattr(args,'port',0))
     atomic_json(store.root/'instance.json',{'port':port, 'revision':revision})
     app=create_app(store)
     server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning'))

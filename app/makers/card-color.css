@@ -1,0 +1,11 @@
+.ck-color-options { align-items: center; }
+.ck-color-options .ck-toggle { display: flex; gap: 5px; }
+.ck-color-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.ck-studio .ck-color-actions select { width: auto; }
+.ck-color-actions > * { flex: 1 1 auto; }

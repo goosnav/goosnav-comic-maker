@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from . import coloring, pipeline, imaging, __version__
 from .drive import folder_link
 from .settings import Store, Settings, atomic_json
@@ -58,9 +59,13 @@ def derived_output(paths):
 def color_authorization(body, settings):
     if not settings.auto_color or settings.color_mode != 'api':
         return None
-    if body.get('color_consent') is not True:
+    return paid_key(body.get('color_consent') is True, body.get('color_key'))
+
+
+def paid_key(consent, supplied_key):
+    if not consent:
         raise ValueError('Confirm OpenAI color for this batch first.')
-    key = body.get('color_key') or os.environ.get('OPENAI_API_KEY', '')
+    key = supplied_key or os.environ.get('OPENAI_API_KEY', '')
     if not isinstance(key, str) or len(key) > 2050 or '\0' in key:
         raise ValueError('Invalid API key.')
     return key.strip()
@@ -91,8 +96,10 @@ def create_app(store=None,token=None):
         response.headers['Cache-Control']='no-store'
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
-        ancestors = "'self'" if request.url.path.startswith('/art-bot/') else "'none'"
-        response.headers['Content-Security-Policy']=f"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors {ancestors}"
+        ancestors = "'self'" if request.url.path.startswith(('/art-bot/', '/makers/')) else "'none'"
+        # The Center project readers fetch embedded images from their own data URLs.
+        connect = "'self' data: blob:" if request.url.path.startswith('/makers/') else "'self'"
+        response.headers['Content-Security-Policy']=f"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src {connect}; frame-ancestors {ancestors}"
         return response
 
     @app.exception_handler(ValueError)
@@ -206,6 +213,30 @@ def create_app(store=None,token=None):
     @app.post('/api/jobs/{identifier}/regenerate')
     def regenerate(identifier:str, body:dict):
         return jobs.regenerate(identifier, body['source'], body.get('layout'))
+
+    @app.post('/api/cards/color/{mode}')
+    async def color_card(mode: str, request: Request):
+        from . import card_color
+        if mode not in ('local', 'openai', 'luna'):
+            raise ValueError('Unknown card color mode.')
+        key = None
+        if mode != 'local':
+            key = paid_key(request.headers.get('x-color-consent') == 'true', request.headers.get('x-color-key'))
+        if request.headers.get('content-type') != 'image/png':
+            raise ValueError('Supply a PNG drawing.')
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > card_color.MAX_BYTES:
+                raise ValueError('Card drawings can be up to 32 MiB.')
+            data.extend(chunk)
+
+        def render():
+            with jobs.image_lock:
+                return card_color.render(bytes(data), mode, key)
+        # A binary pair avoids a second base64 expansion of the editable scan.
+        png, project = await run_in_threadpool(render)
+        return Response(png + project, media_type='application/octet-stream',
+                        headers={'X-Image-Bytes':str(len(png))})
 
     def color_draft(job_id, source_id):
         job = jobs.get(job_id)
@@ -396,5 +427,6 @@ def create_app(store=None,token=None):
                             media_type='text/javascript')
 
         app.mount('/art-bot', StaticFiles(directory=web, html=True), name='art-bot')
+    app.mount('/makers',StaticFiles(directory=STATIC.with_name('makers'), html=True),name='makers')
     app.mount('/static',StaticFiles(directory=STATIC),name='static')
     return app

@@ -1,0 +1,4 @@
+main.window { height: 100dvh; border: 0; box-shadow: none; }
+@media (max-width: 650px) {
+  main.window { height: auto; min-height: 100dvh; }
+}

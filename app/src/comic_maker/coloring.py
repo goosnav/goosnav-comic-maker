@@ -34,7 +34,7 @@ def run_marker(output):
         return ''
 
 
-def run_worker(source, destination, mode, api_key=None):
+def run_worker(source, destination, mode, api_key=None, *, card=False):
     """A key, including the empty string for replay, authorizes only this invocation."""
     require_engine()
     uv = shutil.which('uv')
@@ -45,13 +45,17 @@ def run_worker(source, destination, mode, api_key=None):
         env.pop(key, None)
     command = [uv, 'run', '--locked', '--no-dev', 'python', str(Path(__file__).with_name('artbot_worker.py')),
                str(source.resolve()), str(destination.resolve()), mode]
-    if mode == 'api' and api_key is not None:
+    if card:
+        command.append('--card')
+    if mode in ('api', 'luna') and api_key is not None:
         env['OPENAI_API_KEY'] = api_key
         command.append('--consent')
     try:
         result = subprocess.run(command, cwd=ART_BOT, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1200)
     except subprocess.TimeoutExpired:
+        if card:
+            raise ValueError('Art Bot timed out. The drawing is unchanged. Check API usage before retrying.') from None
         raise ValueError('Art Bot timed out. Use Edit colors to finish this comic.') from None
     if result.returncode:
         # Only display the worker's own messages, never uv diagnostics or tracebacks.

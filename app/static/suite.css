@@ -1,0 +1,39 @@
+/* Keep the Fieldwork strip in view while each maker scrolls independently. */
+body.maker-suite { display:flex; flex-direction:column; height:100dvh; }
+.maker-suite #maker-bar {
+  position:sticky; top:0; z-index:1; flex:none; justify-content:flex-start;
+  padding:3px 6px; color:white; background:var(--accent); border:0; border-bottom:1px solid var(--deep);
+}
+.maker-suite .wordmark::before, .maker-suite .wordmark span { display:none; }
+.maker-suite #comic-actions { margin-left:auto; }
+.maker-suite #history-link { color:inherit; }
+#maker-nav { display:grid; grid-template-columns:repeat(3,114px); }
+#maker-nav button {
+  min-width:0; border:1px solid #777; padding:2px 6px;
+  background:var(--chrome); box-shadow:var(--raised);
+}
+#maker-nav button:hover { background:var(--paper); }
+#maker-nav button:is([aria-pressed=true],:active) {
+  border-color:#585858 #fafafa #fafafa #585858;
+  background:var(--fw-selection); box-shadow:inset 1px 1px 2px #0005;
+  font-weight:700; text-decoration:underline; text-underline-offset:2px;
+  padding:3px 5px 1px 7px;
+}
+.maker-suite #comic-panel, .maker-frame { flex:1; min-height:0; overflow:auto; }
+.maker-frame { display:block; border:0; width:100%; }
+
+.filter-endpoint { display:flex; align-items:center; padding-left:5px; gap:7px; font-weight:700; }
+.filter-endpoint svg { color:var(--accent); }
+#order-help { margin-left:auto; font-weight:400; color:var(--muted); }
+
+@media (max-width:650px) {
+  .maker-suite #maker-bar { gap:3px; padding:3px; }
+  .maker-suite .wordmark { padding-left:4px; }
+  #maker-bar:has(#comic-actions[hidden]) .wordmark { display:none; }
+  #maker-nav { order:-1; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #maker-nav button { min-height:44px; gap:3px; padding:1px 2px; }
+  #maker-nav button:is([aria-pressed=true],:active) { padding:2px 1px 0 3px; }
+}
+@media (max-width:350px) {
+  #maker-nav button { flex-direction:column; gap:1px; }
+}

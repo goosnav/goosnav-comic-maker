@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" stroke-linejoin="round" stroke-linecap="round">
+<defs>
+<linearGradient id="paper" x1=".25" y1="0" x2=".56" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.36" stop-color="#fdfdf6"/>
+<stop offset="0.73" stop-color="#e6edf2"/>
+<stop offset="1" stop-color="#c1d0de"/>
+</linearGradient>
+<linearGradient id="metal" x1=".25" y1="0" x2=".56" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.36" stop-color="#dbe5ec"/>
+<stop offset="0.73" stop-color="#9daebe"/>
+<stop offset="1" stop-color="#657b91"/>
+</linearGradient>
+</defs>
+<path d="M6 2H19L26 9V29H6Z" fill="url(#paper)" stroke="#486071" stroke-width="1.3"/>
+<path d="M19 2V10H26Z" fill="url(#metal)" stroke="#486071" stroke-width="1"/>
+<path d="M10 13H22M10 17H22M10 21H19" fill="none" stroke="#597590" stroke-width="1.5"/>
+</svg>

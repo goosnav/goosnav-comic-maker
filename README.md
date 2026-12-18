@@ -4,6 +4,13 @@ Turn pencil scans into print masters and two social carousels. Processing is loc
 
 Double-click **run.command** on macOS, or run `./run.sh`. First launch needs uv and internet access to install the private Python environment. Local processing works offline once dependencies are installed. Windows and Linux launchers are included; native acceptance was performed on macOS.
 
+## Switch makers
+
+Use the buttons in the green bar to move between **Comic Maker**, **Card Maker** and **Book Maker**. The pressed button shows the active tool. Each panel keeps its work when you switch. Card and book drafts live in this browser. The launcher tries to reuse the last local port. Save a project with the original assets before changing browsers, clearing site data or moving computers.
+
+- **Card Maker** scans a folder or individual sheets and queues each drawing as a card. Review the details, paint the artwork or adjust placement, then choose **Keep & next**. Save a `.goosklerf` project or export print PNGs and a deck ZIP. **Try sample card** opens the editable Autonomous Apple.
+- **Book Maker** takes comic scans, print strips, drawings and essays. Choose a trim size, arrange pages, edit panels and set up the cover. Use **Project** to save a `.gsbook` file. **Export PDF** produces the interior and wrap cover separately.
+
 ## Daily use
 
 1. **Choose folder** or **Choose files**. Set **Include subfolders** as needed. You can also paste paths.
@@ -19,13 +26,26 @@ Each batch creates a new numbered run. Failed comics do not stop the others. Est
 Auto color starts off. This checkout uses [Art Bot](https://github.com/goosnav/art-bot) as a pinned submodule. On another machine, clone Comic Maker with `--recurse-submodules` or run `git submodule update --init vendor/art-bot` before launching. The first color pass installs Art Bot’s separate locked environment with uv. Comic Maker’s usual black-and-white workflow works without the submodule.
 
 1. Turn on **Auto color** beside **Filters**. **Local** uses Art Bot’s offline Color page engine. Select a comic and open **Filters** to see a proof.
-2. Drag the grips or use the arrows to change the order. Red Sun uses a bicubic grid before Auto color by default. The widest detected panel sets the scale for the strip. Dithering can run independently. Newsprint starts off and follows Auto color when enabled.
+2. Read from the Start triangle down to the Finish flag. Drag the grips or use the arrows to change the order. Red Sun uses a bicubic grid before Auto color by default. The widest detected panel sets the scale for the strip. Dithering can run independently. Newsprint starts off and follows Auto color when enabled.
 3. **Save filters**, then **Process comics**. Active steps above Auto color affect the entire drawing, including print files and regular slides. Art Bot colors the page once. Steps below Auto color apply to stylized panels and summaries. Ads and extra slides bypass all effects.
-4. Use **Edit colors** in the results or **Export history**. Select a layer and swatch, choose **Recolor**, or fix individual pieces with Art Bot’s tools. **Save & regenerate** updates only this comic in the original run. If coloring fails, the editor opens the prepared page. Try **Color page** locally or paint by hand. Art Bot’s own **Save** downloads a separate editable `.artbot` project.
+4. Use **Edit colors** in the results or **Export history**. Select a layer and swatch, choose **Recolor**, or fix individual pieces with Art Bot’s tools. **Save & update exports** updates only this comic in the original run. If coloring fails, the editor opens the prepared page. Try **Color page** locally or paint by hand. Art Bot’s own **Save** downloads a separate editable `.artbot` project.
 
 For the API version choose **Filters → Auto color → OpenAI (API key)**. Review the estimate and confirm each batch. Enter a key for that batch or launch with `OPENAI_API_KEY` set. Comic Maker keeps the key out of preferences, job history and exports. The strip planner can send panel images, visible lettering, detail crops and an initial color preview to OpenAI. The local engine paints the results. Filter previews, manual edits and automatic restart recovery never start paid requests. An interrupted paid run may need **Retry unfinished** and a new confirmation. Art Bot keeps its usual plan cache and spending ledger under `ARTBOT_HOME` or its default application data folder. A different prepared image can require another plan.
 
 Art Bot accepts pages up to 67,108,864 pixels. Drafts stay in the local `colors` directory under Comic Maker’s app data. Keep the original scan and run folder available to regenerate your exports.
+
+### Card coloring
+
+Enable **Auto color** in deck setup before choosing files. Each drawing is processed separately at up to 2,400 pixels on its longest side. The card template, stats and text fields stay local. A failed drawing stays in the queue for **Retry color**. You can also use **Color card** or **Color remaining** on an existing deck. Skipped cards are excluded from the batch.
+
+**Local** works offline. **Sol** uses an OpenAI plan and local rendering. **Luna** uses the OpenAI agent to produce a single PNG. Both paid modes require confirmation for the selected drawings and reuse matching results from Art Bot’s cache. Enter a key for this batch or set `OPENAI_API_KEY`. A blank key with no environment key only replays saved results.
+
+### Edit colors on a card or comic
+
+- **Regenerate** in the editor rebuilds the automatic layers locally from the source. Try a different preset or palette. Manual corrections survive. **Undo** restores the previous draft.
+- **Needs work** runs Art Bot’s **Another pass** on the current draft. Compare the suggested piece with **Current**, then **Apply change** or **Keep current**. Repeat for further changes. If no change is suggested, the draft stays intact. Neither editor command starts a paid request.
+- **Bucket** previews a fill. Choose **Apply fill** to keep it. **Brush** paints beneath the lines with the selected color and size. **More** reveals the full toolbars on narrow screens.
+- Use **Save to card** or **Save & update exports**. Local and Sol layers travel with the deck. **Edit colors** on a Luna PNG needs the original scan on first edit and builds a local approximation of up to 24 flat colors. Cancel to keep the PNG or use **Paint artwork** for direct corrections. **Remove color** restores the source drawing. Card Maker keeps one previous result for **Undo color** during this session.
 
 ## Export modes
 

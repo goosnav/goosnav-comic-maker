@@ -1,0 +1,50 @@
+.ck-booster {
+  width: min(960px, 96vw);
+  overflow: auto;
+  max-height: 94dvh;
+  color: var(--ink);
+  background: var(--chrome);
+  font: 12px/16px var(--face);
+}
+.ck-booster h2, .ck-booster h3, .ck-booster p { margin: 0; }
+.ck-booster .titlebar { position: sticky; top: 0; z-index: 1; }
+.ck-booster .titlebar h2 { font: inherit; }
+.bp-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(195px,26%); }
+.bp-body > * { min-width: 0; }
+.bp-proof { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.bp-mat {
+  flex: 1; display: grid; place-items: center; min-height: 200px;
+  padding: 12px; background: var(--pale);
+}
+[data-bp-proof] {
+  width: 100%; aspect-ratio: 4367/3000; max-width: calc(60dvh * 4367/3000);
+  background: var(--paper); box-shadow: 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+[data-bp-proof] canvas { display: block; width: 100%; height: 100%; }
+.bp-can-move { touch-action: none; cursor: grab; }
+.bp-can-move:active { cursor: grabbing; }
+.bp-size { padding: 3px 7px; border-top: 1px solid var(--line); }
+.bp-settings, [data-bp-image-controls] { display: grid; align-content: start; gap: 5px; }
+.bp-settings { padding: 0 7px 7px; background: var(--fw-rail); }
+.bp-settings .fw-heading { margin: 0 -7px; }
+.bp-settings label { display: grid; gap: 2px; }
+.bp-settings :is(input,select) { width: 100%; min-width: 0; }
+.bp-settings [data-bp-name] { overflow-wrap: anywhere; }
+.bp-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
+.bp-actions, .ck-booster footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.bp-actions > * { flex: 1; }
+.ck-booster footer { border-top: 1px solid var(--line); padding: 5px 7px; }
+.ck-booster footer span { flex: 1 1 140px; }
+@media (max-width: 650px) {
+  .ck-booster { width: calc(100vw - 8px); max-height: 97dvh; }
+  .bp-body { grid-template-columns: minmax(0,1fr); }
+  .bp-proof { border-right: 0; border-bottom: 1px solid var(--line); }
+  .bp-mat { min-height: 0; padding: 5px; }
+  [data-bp-proof] { max-width: calc(35dvh * 4367/3000); }
+}
+@media (max-width: 650px), (pointer: coarse) {
+  .ck-booster button, .ck-booster select, .ck-booster input { min-height: 44px; }
+  .ck-booster .titlebar .fw-close { min-width: 44px; min-height: 44px; }
+  .ck-booster select, .ck-booster input { font-size: 16px; }
+}

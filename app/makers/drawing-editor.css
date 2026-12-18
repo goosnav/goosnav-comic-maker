@@ -1,0 +1,59 @@
+.drawing-editor {
+  box-sizing:border-box; width:min(900px,calc(100vw - 24px)); max-width:none;
+  padding:0; border:2px solid #164779; border-radius:3px; color:#182634;
+  background:#eeeae0; box-shadow:0 9px 36px #15203366;
+  font:13px/1.35 Tahoma,"Arial",sans-serif;
+}
+.drawing-editor[open] {display:flex; flex-direction:column; height:min(760px,92vh); height:min(760px,92dvh); max-height:96dvh;}
+.drawing-editor::backdrop {background:#17233183;}
+.drawing-editor > header {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 14px;padding:8px 12px;background:#194f87;color:white;}
+.drawing-editor > header h2 {margin:0;font:bold 16px/1.3 Tahoma,Arial,sans-serif;color:inherit;}
+.drawing-editor > header span {max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;}
+.drawing-editor button,.drawing-editor select,.drawing-editor input,.drawing-editor summary {font:inherit; color:inherit;}
+.drawing-editor button,.drawing-editor summary {cursor:pointer;}
+.drawing-editor button,.drawing-editor select {min-height:30px;}
+.drawing-editor button {border:1px solid #8a9399;border-radius:2px;padding:3px 10px;background:linear-gradient(#fff,#e8e5da);box-shadow:inset 0 1px #fff;}
+.drawing-editor button[aria-pressed=true] {background:#d0dfeb;border-color:#345e87;box-shadow:inset 0 1px 2px #66809955;}
+.drawing-editor button:disabled {color:#696c6f;opacity:.72;cursor:default;}
+.drawing-editor :is(button,select,input,summary,canvas):focus-visible {outline:2px solid #0c579b;outline-offset:1px;}
+.drawing-editor [hidden] {display:none!important;}
+.drawing-controls {display:grid;gap:8px;padding:10px 12px;border-bottom:1px solid #979b99;}
+.drawing-tools,.drawing-tabs,.drawing-choices,.drawing-commands {display:flex;flex-wrap:wrap;align-items:center;gap:5px;}
+.drawing-tools {gap:6px 14px;}
+.drawing-tabs {gap:3px;}
+.drawing-tabs button {font-weight:700;}
+.drawing-tools label {display:inline-flex;align-items:center;gap:5px;}
+.drawing-tools input[type=number] {box-sizing:border-box;width:55px;min-height:27px;}
+.drawing-tools input[type=color] {width:36px;height:27px;padding:2px;}
+.drawing-tools :is(summary,output) {font-size:12px;}
+.drawing-tools details > div {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;}
+.drawing-tools details[open] {flex-basis:100%;}
+.drawing-stage {position:relative;display:flex;align-items:center;justify-content:center;flex:1 1 150px;min-height:105px;overflow:hidden;padding:8px;background:#555d64;}
+.drawing-editor [data-surface] {display:block;max-width:100%;max-height:100%;width:auto;height:auto;touch-action:none;cursor:crosshair;box-shadow:0 1px 5px #16212c80;background:white;}
+.drawing-editor [data-surface][data-view=ink] {background-color:white;background-image:conic-gradient(#e5e7e5 25%,transparent 0 50%,#e5e7e5 0 75%,transparent 0);background-size:16px 16px;}
+.drawing-editor [data-loupe] {position:absolute;right:10px;bottom:10px;width:144px;height:112px;max-width:34%;pointer-events:none;border:2px solid #24588f;background:#fff;box-shadow:0 1px 4px #0005;}
+.drawing-editor [data-loupe].drawing-loupe-left {right:auto;left:10px;}
+.drawing-footer {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:9px 12px;border-top:1px solid #8e9498;}
+.drawing-footer p {flex:1 1 260px;margin:0;font-size:12px;line-height:1.4;}
+.drawing-editor .drawing-footer .drawing-apply {border-color:#204e7b;background:#2a588a;color:white;box-shadow:inset 0 1px #6190c2;}
+@media (max-width:650px) {
+  .drawing-editor {width:calc(100vw - 8px);}
+  .drawing-editor[open] {height:96dvh;}
+  .drawing-editor > header,.drawing-controls,.drawing-footer {padding:7px 8px;}
+  .drawing-tools {gap:5px 10px;}
+  .drawing-editor button {padding:4px 8px;min-height:34px;}
+  .drawing-footer {justify-content:space-between;}
+  .drawing-footer p {flex-basis:100%;}
+  .drawing-stage {padding:4px;}
+}
+@media (max-height:500px) {
+  .drawing-editor[open] {overflow:auto;display:block;}
+  .drawing-stage {height:48vh;}
+}
+.card-source-dialog .drawing-tabs { column-gap:5px; row-gap:4px; }
+.card-source-dialog .drawing-tabs label { margin-inline-start:auto; display:flex; align-items:center; gap:5px; }
+.card-source-dialog > .titlebar { flex:none; }
+.card-source-dialog [data-auto-select] { font-weight:700; border-color:var(--accent); }
+@media (max-width:650px) {
+  .card-source-dialog .drawing-tabs label { margin-inline-start:0; }
+}

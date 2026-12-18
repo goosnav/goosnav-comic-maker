@@ -2,6 +2,7 @@
 
 Uses installed Google Chrome. Set BROWSER_EXECUTABLE for another Chromium build.
 """
+import json
 import os
 import re
 import socket
@@ -146,6 +147,10 @@ def filter_checks(page):
     open_filters = page.locator('#filters-open')
     preview = page.locator('#filter-preview')
     open_filters.click()
+    endpoints = page.locator('.filter-endpoint')
+    expect(endpoints.first).to_contain_text('Start')
+    expect(endpoints.last).to_contain_text('Finish')
+    expect(page.locator('.filter-endpoint + #filter-order + .filter-endpoint')).to_be_visible()
     expect(preview).to_have_attribute('src', re.compile('.+'), timeout=20000)
     first = preview.get_attribute('src')
     page.locator('#newsprint').check()
@@ -263,6 +268,10 @@ def color_edit_check(page, output):
     exported = next(output.glob('*/all-full-size-pages/sample.png'))
     initial = exported.read_bytes()
     editor = page.frame_locator('#color-frame')
+    expect(page.locator('#color-refine')).to_be_enabled()
+    page.locator('#color-regenerate').click()
+    expect(page.locator('#color-undo')).to_be_enabled(timeout=30000)
+    page.locator('#color-undo').click()
     editor.locator('.layer button').first.click()
     editor.locator('#palette [title^=flash]').first.click()
     editor.locator('#recolor').click()
@@ -298,6 +307,111 @@ def download_check(page, output, source):
         assert exported.size == (2160, 2700)
 
 
+def maker_checks(page, work, source):
+    errors, requests = [], []
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.on('request', lambda req: requests.append(req.url) if '/api/cards/color/' in req.url else None)
+    cards = page.frame_locator('#cards-panel')
+    book = page.frame_locator('#book-panel')
+
+    def select(name):
+        tab = page.locator(f'[data-maker={name}]')
+        tab.click()
+        expect(tab).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('[data-maker][aria-pressed=true]')).to_have_count(1)
+        expect(page.locator(f'#{name}-panel')).to_be_visible()
+
+    def download(panel, action):
+        with page.expect_download(timeout=60000) as event:
+            panel.locator(f'[data-act={action}]:visible').first.click()
+        return event.value.path()
+
+    expect(page.locator('.maker-frame[src]')).to_have_count(0)
+    select('cards')
+    expect(cards.locator('[data-part=auto-color]')).not_to_be_checked()
+    select('book')
+    folder = work/'book-scans'
+    folder.mkdir()
+    (folder/'strip.png').write_bytes(source.read_bytes())
+    book.locator('[data-setup=folder]').set_input_files(folder)
+    book.locator('[data-act=begin]').click()
+    expect(book.locator('[data-part=status]')).to_contain_text('1 artwork source', timeout=20000)
+    book.locator('[data-page-id=title]').click()
+    book.locator('[data-setting=title]:visible').fill('Retained title')
+    select('cards')
+    select('book')
+    expect(book.locator('[data-setting=title]:visible')).to_have_value('Retained title')
+    book.locator('[data-act=project]').click()
+    assert download(book, 'save').stat().st_size > source.stat().st_size
+    for action in ['interior', 'wrap']:
+        book.locator('[data-act=export]').click()
+        assert download(book, action).read_bytes().startswith(b'%PDF-')
+
+    select('cards')
+    has_engine = (Path(__file__).resolve().parents[1]/'vendor/art-bot/artbot/strip.py').is_file()
+    if has_engine:
+        cards.locator('[data-part=auto-color]').check()
+    with page.expect_file_chooser() as chooser:
+        cards.locator('[data-act=files]').click()
+    chooser.value.set_files(source)
+    expect(cards.locator('.ck-row')).to_have_count(2)
+    if has_engine:
+        expect(cards.locator('[data-part=status]')).to_contain_text('2 drawings colored', timeout=60000)
+        cards.locator('[data-act=remove-color]').click()
+        cards.locator('[data-act=undo-color]').click()
+        cards.locator('[data-act=edit-colors]').click()
+        editor = page.frame_locator('#color-frame')
+        page.locator('#color-refine').click()
+        expect(editor.locator('#working')).to_be_hidden(timeout=30000)
+        if editor.locator('#passDialog').is_visible():
+            editor.locator('#keepPass').click()
+        else:
+            expect(editor.locator('#status')).to_contain_text('Draft kept')
+        page.locator('#color-bucket').click()
+        page.locator('#color-swatch').fill('#22b748')
+        area = editor.locator('#canvas').bounding_box()
+        x, y = area['x'] + area['width']*.5, area['y'] + area['height']*.5
+        page.mouse.click(x, y)
+        editor.locator('#accept').click()
+        page.locator('#color-brush').click()
+        page.locator('#color-swatch').fill('#e73239')
+        page.locator('#color-size').fill('24')
+        expect(editor.locator('#size')).to_have_value('24')
+        page.mouse.move(x-12, y)
+        page.mouse.down()
+        page.mouse.move(x+12, y, steps=6)
+        page.mouse.up()
+        expect(editor.locator('#status')).to_contain_text('Painted under the ink')
+        page.locator('#color-apply').click()
+        expect(cards.locator('[data-part=status]')).to_contain_text('Color edits saved')
+        for mode in ('openai', 'luna'):
+            cards.locator('[data-part=color-mode]').select_option(mode)
+            cards.locator('[data-act=color-card]').click()
+            page.locator('#color-key').fill('cancel-me')
+            page.locator('[data-close=color-confirm]').click()
+            expect(page.locator('#color-key')).to_have_value('')
+        assert len(requests) == 2 and all(url.endswith('/local') for url in requests)
+    project = download(cards, 'save')
+    raw = project.read_bytes()
+    assert b'cancel-me' not in raw and raw.startswith(b'GOOSKLERF DECK 1\n')
+    deck = json.loads(raw[21:21+int.from_bytes(raw[17:21], 'little')])
+    assert all(('project' in entry.get('colorSource', {})) == has_engine for entry in deck['entries'])
+    with page.expect_file_chooser() as chooser:
+        cards.locator('[data-act=open]:visible').first.click()
+    chooser.value.set_files(project)
+    cards.get_by_role('dialog', name='Open card project').get_by_role('button', name='Open project', exact=True).click()
+    expect(cards.locator('.ck-preview canvas')).to_be_visible()
+    if has_engine:
+        cards.locator('[data-act=edit-colors]').click()
+        expect(editor.locator('.layer').filter(has_text='Brush')).to_be_visible()
+        page.locator('#color-cancel').click()
+    cards.locator('[data-act=export]').click()
+    with Image.open(download(cards, 'png')) as card:
+        assert card.size == (4676, 6360)
+    select('comic')
+    assert not errors, errors
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         work = Path(directory)
@@ -328,6 +442,7 @@ def main():
                         filter_checks(page)
                         if w == 1440:
                             color_edit_check(page, work/'color-test')
+                            maker_checks(page, work, source)
                         if w == 390:
                             download_check(page, work/'downloads-test', source)
                         page.close()
