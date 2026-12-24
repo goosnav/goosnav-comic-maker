@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from . import coloring, pipeline, imaging, __version__
+from .book_downloads import save_book
 from .drive import folder_link
 from .settings import Store, Settings, atomic_json
 from .jobs import Jobs
@@ -70,8 +71,9 @@ def paid_key(consent, supplied_key):
         raise ValueError('Invalid API key.')
     return key.strip()
 
-def create_app(store=None,token=None):
+def create_app(store=None,token=None, *, book_downloads=None):
     store=store or Store();token=token or secrets.token_urlsafe(32)
+    downloads = Path(book_downloads) if book_downloads is not None else Path.home()/'Downloads'
     web = coloring.ART_BOT/'web'
     has_editor = (web/'index.html').is_file()
     jobs=Jobs(store)
@@ -121,6 +123,23 @@ def create_app(store=None,token=None):
         page = 'history' if request.url.path == '/history' else 'main'
         assets = escape(str(STATIC.parents[1]/'assets'), quote=True)
         return (STATIC/'index.html').read_text().replace('__SESSION__',token).replace('__PAGE__',page).replace('__STOCK__',assets)
+
+    @app.get('/makers/book/', response_class=HTMLResponse)
+    def book_maker():
+        html = (STATIC.with_name('makers')/'book/index.html').read_text()
+        return html.replace('__SESSION__', escape(token, quote=True))
+
+    @app.post('/api/book/save')
+    async def save_book_download(request: Request, name: str, size: int):
+        return await save_book(request, downloads, name, size)
+
+    @app.post('/api/book/open-downloads')
+    def open_book_downloads():
+        if not downloads.is_dir():
+            raise ValueError('The Downloads folder is unavailable.')
+        opener = 'open' if sys.platform == 'darwin' else 'explorer' if sys.platform == 'win32' else 'xdg-open'
+        subprocess.Popen([opener, str(downloads)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {'ok': True}
 
     @app.get('/health/ready')
     def health(): return {'ok':True,'version':__version__}

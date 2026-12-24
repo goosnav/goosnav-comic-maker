@@ -8,7 +8,7 @@ import {spacingMethods,stripSpacing} from './panel-spacing.js';
 // The layout works in trim inches. Crops stay in deskewed sheet coordinates all
 // the way to preview and PDF, so print size is independent of preview pixels.
 export const BOOK_DEFAULTS = Object.freeze({
-  width: 9.21, height: 6.14,
+  width: 9, height: 6,
   marginInner: 0.55, marginOuter: 0.42, marginTop: 0.52, marginBottom: 0.60,
   gap: 0.26, panelGap: 0.14, panelSpacing:'natural', artScale: 0.94,
   titlePage: true, creditsPage: true, numbers: true, includeScanMargins: false,

@@ -67,3 +67,57 @@ def test_relaunch_prefers_same_browser_origin_and_handles_conflicts(tmp_path):
             assert bind_gui(second, store) != port
     with socket.socket() as relaunched:
         assert bind_gui(relaunched, store) == port
+
+
+def test_book_downloads_are_complete_private_and_never_overwrite(tmp_path, monkeypatch):
+    downloads = tmp_path/'Downloads'
+    with TestClient(create_app(Store(tmp_path/'state'), 'session', book_downloads=downloads)) as client:
+        assert 'name="session" content="session"' in client.get('/makers/book/').text
+        pdf = b'%PDF-1.7\nexample\n%%EOF\n'
+        name = 'Café.pdf'
+        def save(data=pdf, **opts):
+            return client.post('/api/book/save', content=data,
+                params={'name': name, 'size': len(data), **opts}, headers={'X-Session': 'session'})
+
+        assert client.post('/api/book/save', content=pdf).status_code == 403
+        assert client.post('/api/book/open-downloads').status_code == 403
+        assert client.post('/api/book/save', headers={
+            'X-Session': 'session', 'Origin': 'https://example.org'}).status_code == 403
+        assert not downloads.exists()
+        for invalid in ('../bad.pdf', r'..\bad.pdf', '/bad.pdf', '.bad.pdf', 'test.pdf.exe', 'bad\0.pdf'):
+            assert save(name=invalid).status_code == 400
+        first = save()
+        assert first.json() == {'path': str(downloads/name), 'size': len(pdf)}
+        copy = pdf.replace(b'example', b'updated')
+        assert save(copy).json()['path'] == str(downloads/'Café (2).pdf')
+        assert (downloads/name).read_bytes() == pdf
+        assert (downloads/'Café (2).pdf').read_bytes() == copy
+        for data in (b'', b'Not PDF', pdf[:-4]):
+            assert save(data).status_code == 400
+        for size in (len(pdf)-1, len(pdf)+1, 10**11):
+            assert save(size=size).status_code == 400
+        def full_disk(*args):
+            raise OSError('No space left on device')
+        monkeypatch.setattr('comic_maker.book_downloads.os.link', full_disk)
+        error = save()
+        assert error.status_code == 400 and 'No space' in error.json()['error']
+        assert len(list(downloads.iterdir())) == 2
+        opener = Mock()
+        monkeypatch.setattr('comic_maker.server.subprocess.Popen', opener)
+        assert client.post('/api/book/open-downloads', headers={'X-Session': 'session'}).is_success
+        assert opener.call_args.args[0][1:] == [str(downloads)]
+
+
+def test_book_project_requires_all_original_bytes(tmp_path):
+    downloads = tmp_path/'Downloads'
+    manifest = b'{"version":1,"files":[{"size":3},{"size":5}]}'
+    data = b'GOOSNAV BOOK 1\n' + len(manifest).to_bytes(4, 'little') + manifest + b'abcdefgh'
+    with TestClient(create_app(Store(tmp_path/'state'), 'session', book_downloads=downloads)) as client:
+        def save(body):
+            return client.post('/api/book/save', content=body,
+                params={'name':'Zine.gsbook', 'size':len(body)}, headers={'X-Session':'session'})
+        for bad in (data[:-1], data[:22], data+b'x', data.replace(b'files', b'other'), b'unrelated'):
+            assert save(bad).status_code == 400
+        assert not list(downloads.iterdir())
+        assert save(data).is_success
+        assert (downloads/'Zine.gsbook').read_bytes() == data

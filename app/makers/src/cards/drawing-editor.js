@@ -79,7 +79,7 @@ export function editSource(options) {
   return editDrawing({...options,edits,sourceOnly:true});
 }
 
-export async function editDrawing({source, region=wholePage, edits={}, add=false, title="", sourceOnly=false}) {
+export async function editDrawing({source, region=wholePage, edits={}, add=false, title="", sourceOnly=false, renderInk=drawInk}) {
   const initial = normalizedRegion(region);
   validateDrawingEdits(edits);
   const scan=await openScan(source);
@@ -288,7 +288,7 @@ export async function editDrawing({source, region=wholePage, edits={}, add=false
       preview=createCanvas(Math.max(1,Math.round(image.width*s)),Math.max(1,Math.round(image.height*s)));
       const p=preview.getContext("2d");
       p.fillStyle="#fff";p.fillRect(0,0,preview.width,preview.height);p.drawImage(image,0,0,preview.width,preview.height);
-    } else preview=drawInk(image,state.region,state.edits,{maxSide:sourceEditSize,trim:false});
+    } else preview=renderInk(image,state.region,state.edits,{maxSide:sourceEditSize,trim:false});
     stage.width=preview.width;stage.height=preview.height;
     stage.dataset.view=view;
     updateControls();paint();

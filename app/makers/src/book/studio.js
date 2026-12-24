@@ -2,7 +2,7 @@ import {createEssayEditor} from './essay-editor.js';
 import {essayGroupId, validateEssay} from './essay-layout.js';
 import {shuffleArt} from './shuffle.js';
 import {paginate, movePage, bookSettings, usesFullScan, sourceBounds} from './layout.js';
-import {BOOK_FONTS, loadBookFont, releaseBookFont, coverGeometry, renderBookPage, renderBookCover, exportBookPDF, exportCoverPDF, processBookArtwork} from './press.js';
+import {BOOK_FONTS, loadBookFont, releaseBookFont, coverGeometry, renderBookPage, renderBookCover, exportFullBookPDF, exportBookPDF, exportCoverPDF, processBookArtwork} from './press.js';
 import {bookImageFiles, bookArtwork, inspectBookFile, editBookSource, addBookDrawing, refreshBookPanels, renderBookRegion, clearBookImageCache} from './sources.js';
 import {bookDefaults, newBook, packBook, unpackBook, validateBook, labelLayouts} from './project.js';
 import {buildBookView, formats, syncFrameControls} from './view.js';
@@ -10,7 +10,7 @@ import {createFrameMeter} from './frame-meter.js';
 import {isAutoFrame} from './frame-plan.js';
 import {spacingMethods} from './panel-spacing.js';
 import {readRecord, updateRecord} from '../storage.mjs';
-import {download} from '../files.mjs';
+import {saveToDownloads, offerBrowserDownload, openDownloads} from './downloads.js';
 import {exportName} from '../cards/project.js';
 import {editSurface} from '../paint/surface-editor.js';
 import {confirmAction} from '../ui/confirm.js';
@@ -32,21 +32,24 @@ export function mount(root, services = {}) {
   const dialog = key=>$('[data-dialog="'+key+'"]');
   const setupField = key=>$('[data-setup="'+key+'"]');
   const status = text=>{ part('status').textContent=text; };
-  const send = services.download || download;
   let book=newBook(), blobs=new Map(), pages=[], selectedPage=null, selectedItem=null;
   let tab='page', list='pages', importKind='comic', customFamily=null;
   let action=null, revision=0, edits=0, saved=0, timer, write=Promise.resolve(), writeError='';
   let dragId=null, observer=null, artVersion=0, proofTicket=0, activePaint=null, painting=false, pendingProof=false;
   let letteringTimer, lastShuffle=null;
-  const essayHistory=[];
-  const writeEssay=createEssayEditor(dialog('essay'),applyEssay,()=>job(saveProject));
+  let drawingView='highlight';
+  const essayHistory=[], drawingHistory=[];
+  const writeEssay=createEssayEditor(dialog('essay'),applyEssay,()=>saveJob(saveProject));
   const frameMeter=createFrameMeter();
   let measurement;
   const thumbnails = new Map();
   const currentPage = ()=>pages.find(p=>p.id===selectedPage);
   const currentEssay = ()=>book.essays.find(essay=>essay.id===currentPage()?.essayId);
   const currentItem = ()=>book.items.find(i=>i.id===selectedItem);
-  const detachedItem = ()=>tab==='page' && list==='sources' && currentItem() && !currentPage()?.placements.some(p=>p.itemId===selectedItem) ? currentItem() : null;
+  const onPage = ()=>currentPage()?.placements.some(p=>p.itemId===selectedItem);
+  const selectedDrawing = ()=>tab==='page' && currentItem()?.kind==='drawing';
+  const detachedItem = ()=>tab==='page' && ((list==='sources' && !onPage()) ||
+    (selectedDrawing() && drawingView==='isolate')) ? currentItem() : null;
   const interiorItems = ()=>book.items.filter(i=>!i.coverOnly && !i.excluded);
   const needsReview = item=>item.warning && (!item.excluded || item.id===book.settings.coverArtId) &&
     !usesFullScan(item,book.settings) && item.capture!=='crop';
@@ -69,14 +72,17 @@ export function mount(root, services = {}) {
         return {revision:revision+1,book:snapshot};
       });
       revision=next.revision; saved=stamp;writeError='';
-    }).catch(e=>{writeError=e.message || 'Draft storage unavailable. Save a portable project.';status(writeError);});
+    }).catch(e=>{writeError=e.message || 'Draft storage unavailable. Save a project in Downloads.';status(writeError);});
     return write;
   }
-  function changed(preserveShuffle=false,preserveEssayUndo=false) {
-    if(!preserveEssayUndo) {essayHistory.length=0;button('undoEssay').hidden=true;}
+  function changed(preserve) {
+    if(preserve!=='essay') {essayHistory.length=0;button('undoEssay').hidden=true;}
+    if(preserve!=='drawing')drawingHistory.length=0;
+    button('undoDrawing').hidden=!drawingHistory.length;
+    button('undoDrawing').textContent=drawingHistory.at(-1)?.rescan?'Undo rescan':'Undo delete';
     part('report').hidden=part('processSummary').hidden=true;
     button('process').textContent='Run processing';
-    if(!preserveShuffle && lastShuffle) {lastShuffle=null;button('undoShuffle').hidden=true;}
+    if(preserve!=='shuffle' && lastShuffle) {lastShuffle=null;button('undoShuffle').hidden=true;}
     edits++;clearTimeout(timer);timer=setTimeout(flush,240);
   }
   window.addEventListener('pagehide',flush);
@@ -98,7 +104,7 @@ export function mount(root, services = {}) {
     if(book.settings.font==='custom' && !customFamily) throw Error('Reconnect the custom font with Load font, or choose a Goosnav typeface.');
   }
   function nameFor(page) {
-    if (!page) return 'Interior';
+    if (!page) return 'Book pages';
     if(page.kind==='essay')return book.essays.find(essay=>essay.id===page.essayId)?.title || 'Untitled essay';
     if(page.kind==='title') return 'Title page';
     if(page.kind==='credits') return 'Copyright & credits';
@@ -117,6 +123,26 @@ export function mount(root, services = {}) {
     target.replaceChildren(child);
     if(old && old!==child) releaseCanvas(old);
     target.removeAttribute('aria-busy');
+  }
+  // Keep the selection outside the canvas so it never reaches a print,
+  // thumbnail, paint layer or captured image. Placements are in trim inches.
+  function showPreview(target,canvas) {
+    const placement=selectedDrawing() && drawingView==='highlight' &&
+      currentPage()?.placements.find(p=>p.itemId===selectedItem);
+    if(placement) {
+      const frame=document.createElement('div'),box=document.createElement('span');
+      frame.className='bk-selected-page';
+      box.className='bk-highlight';
+      box.setAttribute('aria-hidden','true');
+      const {x,y,w,h}=placement, {width,height}=book.settings;
+      Object.assign(box.style,{left:100*x/width+'%',top:100*y/height+'%',width:100*w/width+'%',height:100*h/height+'%'});
+      canvas.setAttribute('aria-label',nameFor(currentPage())+' · Highlighted '+currentItem().name);
+      frame.append(canvas,box);
+      replaceProof(target,frame);
+    } else {
+      if(detachedItem())canvas.setAttribute('aria-label',currentItem().name);
+      replaceProof(target,canvas);
+    }
   }
   function messageNode(text) { const p=document.createElement('p');p.textContent=text;return p; }
   async function proof(page,cover,width,signal) {
@@ -170,7 +196,8 @@ export function mount(root, services = {}) {
           const canvas=main?await mainProof(1050,worker.signal):await proof(page,false,145,worker.signal);
           if(!worker.signal.aborted && version===artVersion && (!main || ticket===proofTicket) && (main || target.dataset.visible==='true') && target.isConnected) {
             canvas.setAttribute('aria-label',cover?'Wrap cover proof':nameFor(page));
-            replaceProof(target,canvas);
+            if(main)showPreview(target,canvas);
+            else replaceProof(target,canvas);
           } else releaseCanvas(canvas);
         } catch(error) {
           if(main && !worker.signal.aborted && ticket===proofTicket) replaceProof(target,messageNode(error.message));
@@ -188,7 +215,7 @@ export function mount(root, services = {}) {
     // while a large TIFF is decoding.
     const paper=part('paper');
     const id=tab==='cover'?'cover':detachedItem()?.id || selectedPage;
-    const key=artVersion+'/'+id;
+    const key=artVersion+'/'+id+(selectedDrawing()?'/'+drawingView+'/'+selectedItem:'');
     if(paper.dataset.proof!==key) {
       paper.dataset.proof=key;
       replaceProof(paper,messageNode('Preparing proof…'));
@@ -252,7 +279,7 @@ export function mount(root, services = {}) {
     const essayMove=pages.find(p=>p.id===from)?.kind==='essay';
     if(essayMove)rememberEssay('move');
     book.order=movePage(pages,from,to);selectedPage=from;tab='page';
-    changed(false,essayMove);rebuild();part('list').querySelector('[aria-current=true]')?.focus();
+    changed(essayMove?'essay':null);rebuild();part('list').querySelector('[aria-current=true]')?.focus();
     status('Page order and folios updated.');
   }
   // One undo step restores a whole section, including its position between art groups.
@@ -283,7 +310,7 @@ export function mount(root, services = {}) {
     book.essays=essays;book.order=order;tab='page';list='pages';selectedItem=null;
     const leaves=preview.filter(p=>p.essayId===essay.id);
     const focus=leaves.find(p=>p.id===selectedPage) || leaves[0];
-    changed(false,true);rebuild({focusPage:focus.id});
+    changed('essay');rebuild({focusPage:focus.id});
     status('Essay '+(existing?'updated':'inserted')+' · '+leaves.length+' '+(leaves.length===1?'page':'pages')+'.');
   }
   function deleteEssay() {
@@ -291,14 +318,14 @@ export function mount(root, services = {}) {
     rememberEssay('deletion');
     book.essays=book.essays.filter(entry=>entry.id!==essay.id);
     book.order=book.order.filter(id=>id!==essayGroupId(essay.id));
-    changed(false,true);rebuild();status('Essay deleted.');
+    changed('essay');rebuild();status('Essay deleted.');
     button('undoEssay').focus();
   }
   function undoEssay() {
     const previous=essayHistory.pop();if(!previous)return;
     book.essays=previous.essays;book.order=previous.order;
     tab='page';list='pages';selectedItem=null;
-    changed(false,true);rebuild({focusPage:previous.page});
+    changed('essay');rebuild({focusPage:previous.page});
     button('undoEssay').hidden=!essayHistory.length;
     if(essayHistory.length)button('undoEssay').textContent='Undo essay '+essayHistory.at(-1).label;
     status('Undid essay '+previous.label+'.');
@@ -308,7 +335,7 @@ export function mount(root, services = {}) {
     if(!next) return;
     lastShuffle={items:book.items,order:book.order,page:selectedPage,item:selectedItem};
     book.items=next.items;book.order=next.order;tab='page';list='pages';
-    changed(true);rebuild({focusItem:selectedItem});
+    changed('shuffle');rebuild({focusItem:selectedItem});
     const inkNote=part('unplacedInk').hidden?'':' Select a page to place paint from an earlier layout.';
     status('Art reshuffled.'+(next.newPairs?' '+next.newPairs+' drawing'+(next.newPairs===1?' has':'s have')+' new comic pairings.':'')+inkNote);
   }
@@ -325,6 +352,70 @@ export function mount(root, services = {}) {
     for(let i=index+direction;i>=0 && i<pages.length;i+=direction) {
       if(pages[i].kind!=='blank' && pages[i].groupId!==page.groupId) return move(page.id,pages[i].id);
     }
+  }
+  function replaceDrawings(item,removed,replacements=[]) {
+    if(drawingHistory.length===30)drawingHistory.shift();
+    const {items,files,order,settings:{coverArtId}}=book;
+    drawingHistory.push({items,files,order,coverArtId,item,blob:blobs.get(item.fileId),rescan:!!replacements.length});
+    const ids=new Set(removed.map(i=>i.id)),keys=new Set(removed.map(i=>encodeURIComponent(i.id)));
+    book.items=items.flatMap(i=>i===item?replacements:ids.has(i.id)?[]:[i]);
+    if(ids.has(coverArtId))book.settings.coverArtId=null;
+    // Keep the new drawings in the selected drawing's place, including
+    // when the page was moved across an essay or manually reordered.
+    book.order=order.flatMap(token=>{
+      if(!token.startsWith('art/'))return [token];
+      const parts=token.split('/').slice(1).flatMap(id=>id===encodeURIComponent(item.id)?
+        replacements.map(i=>encodeURIComponent(i.id)):keys.has(id)?[]:[id]);
+      return parts.length?['art/'+parts.join('/')]:[];
+    });
+    // A single scan can supply many drawings, comic panels and cover art.
+    if(!book.items.some(other=>other.fileId===item.fileId) && item.fileId!==book.customFontId) {
+      book.files=files.filter(file=>file.id!==item.fileId);
+      blobs.delete(item.fileId);
+      clearBookImageCache();
+    }
+  }
+  function deleteDrawing(item) {
+    const index=book.items.indexOf(item);
+    if(index<0 || item.kind!=='drawing')return;
+    const wasCover=book.settings.coverArtId===item.id;
+    replaceDrawings(item,[item]);
+    if(selectedItem===item.id)selectedItem=(book.items[index] || book.items.at(-1))?.id || null;
+    tab='page';
+    changed('drawing');rebuild({focusItem:selectedItem});
+    status('Deleted '+item.name+(wasCover?' from the book and cover.':'.')+' Original scan unchanged.');
+    (part('list').querySelector('[aria-current=true]') || button('undoDrawing')).focus();
+  }
+  async function findDrawings(signal) {
+    const item=currentItem();
+    if(item?.kind!=='drawing')return;
+    const name=filename(book.files.find(file=>file.id===item.fileId).path);
+    const sheet=item.page??0;
+    const previous=book.items.filter(i=>i.kind==='drawing' && i.fileId===item.fileId && (i.page??0)===sheet);
+    status('Looking for drawings on '+name+'…');
+    const found=await inspectBookFile(sourceFor(item),{kind:'drawing',name,onlyPage:sheet,signal});
+    if(!found.length){status('No drawings found. Kept your selections.');return;}
+    const cover=previous.some(i=>i.id===book.settings.coverArtId);
+    const prompt='Found '+found.length+' on '+name+'. Replace all '+previous.length+' current selections on this sheet? '+
+      'This resets their crops, edits and placement.'+(cover?' You’ll need to choose cover artwork again.':'');
+    if(!await confirmAction(prompt,{title:'Replace drawings?',accept:'Replace drawings'})){
+      status('Kept your selections.');return;
+    }
+    signal.throwIfAborted();
+    replaceDrawings(item,previous,found.map(i=>({...i,fileId:item.fileId,coverOnly:false,excluded:false})));
+    tab='page';list='sources';
+    changed('drawing');rebuild({focusItem:found[0].id});
+    status('Updated '+found.length+' drawings from '+name+'.');
+  }
+  function undoDrawing() {
+    const previous=drawingHistory.pop();if(!previous)return;
+    const {items,files,order,coverArtId,item,blob}=previous;
+    Object.assign(book,{items,files,order});book.settings.coverArtId=coverArtId;
+    if(blob)blobs.set(item.fileId,blob);
+    tab='page';list='sources';
+    changed('drawing');rebuild({focusItem:item.id});
+    part('list').querySelector('[aria-current=true]')?.focus();
+    status(previous.rescan?'Restored the previous drawings.':'Restored '+item.name+'.');
   }
   function renderList() {
     observer?.disconnect();thumbnails.clear();
@@ -356,7 +447,16 @@ export function mount(root, services = {}) {
         if(needsReview(entry))kind.textContent+=' · Review';
         b.append(name,kind);b.onclick=()=>selectSource(entry.id);
       }
-      wrap.append(b);frag.append(wrap);
+      wrap.append(b);
+      if(list==='sources' && entry.kind==='drawing') {
+        wrap.className='bk-drawing-row';
+        const remove=document.createElement('button');
+        remove.className='bk-delete';remove.textContent='×';
+        remove.title='Delete '+entry.name;remove.setAttribute('aria-label',remove.title);
+        remove.onclick=()=>deleteDrawing(entry);
+        wrap.append(remove);
+      }
+      frag.append(wrap);
     }
     for(const c of container.querySelectorAll('canvas'))releaseCanvas(c);
     container.replaceChildren(frag);container.scrollTop=scrollTop;container.scrollLeft=scrollLeft;
@@ -382,6 +482,8 @@ export function mount(root, services = {}) {
     const art=useSource || page?.kind==='art';
     const geo=coverGeometry(s,pages.length);
     const separate=detachedItem();
+    part('drawingView').hidden=!selectedDrawing() || !onPage();
+    for(const el of all('[data-view]'))el.setAttribute('aria-pressed',String(el.dataset.view===drawingView));
     part('proofTitle').textContent=cover?'Wrap cover':separate?separate.name:nameFor(page);
     part('dimensions').textContent=cover?`${inches(geo.width)} × ${inches(geo.height)} in`:`${inches(s.width)} × ${inches(s.height)} in`;
     part('paper').style.setProperty('--proof-ratio',cover?geo.width/geo.height:s.width/s.height);
@@ -390,7 +492,7 @@ export function mount(root, services = {}) {
       const crop=sourceBounds(separate,s);
       part('paper').style.setProperty('--proof-ratio',(separate.width*crop.w)/(separate.height*crop.h));
     }
-    part('position').textContent=separate?(separate.coverOnly?'Cover artwork':'Omitted from interior'):cover?'Back · spine · front':page?'Page '+page.number+' of '+pages.length+' · '+page.side:'No pages';
+    part('position').textContent=separate && !onPage()?(separate.coverOnly?'Cover artwork':'Omitted from book'):cover?'Back · spine · front':page?'Page '+page.number+' of '+pages.length+' · '+page.side:'No pages';
     part('pageTitle').textContent=useSource?item.name:page?.kind==='art'?'On this page':nameFor(page);
     if(page?.kind==='essay') {
       const leaves=pages.filter(p=>p.groupId===page.groupId && p.kind==='essay');
@@ -403,7 +505,7 @@ export function mount(root, services = {}) {
     const sections={essay:!useSource && page?.kind==='essay',title:!useSource && page?.kind==='title',
       credits:!useSource && page?.kind==='credits',blank:!useSource && page?.kind==='blank',art};
     for(const el of all('[data-section]')) el.hidden=!sections[el.dataset.section];
-    const ids=useSource?[selectedItem]:[...new Set((page?.placements || []).map(p=>p.itemId))];
+    const ids=useSource && !onPage()?[selectedItem]:[...new Set((page?.placements || []).map(p=>p.itemId))];
     options(part('item'),ids.map(id=>[id,book.items.find(i=>i.id===id)?.name || 'Artwork']),selectedItem);
     const count=reviewList().length;
     for(const key of ['review','checkExport']){
@@ -430,7 +532,8 @@ export function mount(root, services = {}) {
       part('include').checked=!item.excluded && !item.coverOnly;part('include').disabled=!!item.coverOnly;
       part('layout').disabled=!!item.coverOnly;
       button('edit').textContent=item.kind==='drawing'?'Edit drawing…':'Edit panels…';
-      button('addDrawing').hidden=item.kind!=='drawing';
+      button('addDrawing').hidden=button('findDrawings').hidden=part('drawingColor').parentElement.hidden=comic;
+      part('drawingColor').value=item.edits?.colorMode || 'auto';
     }
     options($('[data-setting=coverArtId]'),[['','No artwork'],...book.items.map(i=>[i.id,i.name])],s.coverArtId);
     for(const el of all('[data-setting]')) {
@@ -483,10 +586,18 @@ export function mount(root, services = {}) {
     selectedPage=chosen?.id || null;
     if(list!=='sources' && !chosen?.placements.some(p=>p.itemId===selectedItem)) selectedItem=chosen?.placements[0]?.itemId || null;
     renderList();inspector();
+    if(focusItem && list==='sources')part('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     if(!action && canMeasure())void job(measureFrames,{progress:true});
     requestProof();
   }
-  async function job(fn, {progress=false}={}) {
+  function saveJob(fn) {
+    return job(fn,{progress:true,onError:reason=>{
+      part('saveReason').textContent=reason;
+      dialog('saveError').querySelector('[data-act=relink]').hidden=!missing().length;
+      dialog('saveError').showModal();
+    }});
+  }
+  async function job(fn, {progress=false,onError}={}) {
     if(action) return;
     const ctl=new AbortController();action=ctl;activePaint?.abort();
     $('.bk-work').inert=$('.bk-toolbar').inert=true;
@@ -504,11 +615,14 @@ export function mount(root, services = {}) {
       }
       return result;
     }
-    catch(e) {status(e.name==='AbortError'?'Cancelled.':e.message);}
+    catch(e) {
+      if(e.name==='AbortError')status('Cancelled.');
+      else {status(e.message);onError?.(e.message);}
+    }
     finally {
       action=null;$('.bk-work').inert=$('.bk-toolbar').inert=false;
       button('cancel').hidden=part('progress').hidden=true;
-      if(writeError)status(writeError);
+      if(writeError && part('status').textContent!==writeError)status(part('status').textContent+' '+writeError);
       pendingProof=true;void paint();
     }
   }
@@ -618,8 +732,9 @@ export function mount(root, services = {}) {
         try {
           const prev=matchingFile(file),role=kind==='cover'?'comic':kind;
           if(prev && book.items.some(it=>it.fileId===prev.id && it.kind===role && !!it.coverOnly===(kind==='cover'))) {duplicates++;continue;}
-          const entries=await inspectBookFile(file,{kind,name:filename(file.name),signal});
+          const entries=await inspectBookFile(file,{kind,name:filename(file.name),signal,onSkip:note=>warnings.push(note)});
           signal.throwIfAborted();
+          if(!entries.length)continue;
           const rec=prev || fileRecord(file,kind);
           if(!prev)book.files.push(rec);
           blobs.set(rec.id,file);
@@ -636,7 +751,7 @@ export function mount(root, services = {}) {
       }
     } finally {
       if(kind==='cover' && first) {book.settings.coverArtId=first;tab='cover';changed();}
-      else if(first) {tab='page';list='pages';}
+      else if(first) {tab='page';list=kind==='drawing'?'sources':'pages';}
       if(warnings.length)addNotes(warnings);
       rebuild({focusItem:first});
     }
@@ -657,13 +772,21 @@ export function mount(root, services = {}) {
   }
   async function editSource(add=false) {
     const item=currentItem();if(!item) return;
-    const result=add?await addBookDrawing(sourceFor(item),item):await editBookSource(sourceFor(item),item,book.settings);
+    const result=add?await addBookDrawing(sourceFor(item),item,book.settings,nextDrawingName(item)):
+      await editBookSource(sourceFor(item),item,book.settings);
     if(!result)return;
     const next={...item,...result,fileId:item.fileId};
     if(add) book.items.splice(book.items.indexOf(item)+1,0,next);
     else book.items[book.items.indexOf(item)]=next;
     changed();rebuild({focusItem:next.id});
-    status(add?'Drawing added to the book.':'Source updated. The interior has been laid out again.');
+    status(add?'Drawing added to the book.':'Artwork and pages updated.');
+  }
+  function nextDrawingName(item) {
+    const stem=item.name.replace(/(?: · drawing(?: \d+)?)+$/,'');
+    const names=new Set(book.items.filter(i=>i.fileId===item.fileId).map(i=>i.name));
+    let index=names.size+1;
+    while(names.has(stem+' · drawing '+index))index++;
+    return stem+' · drawing '+index;
   }
   function updateSettings(patch) {
     const next={...book.settings,...patch};
@@ -772,32 +895,58 @@ export function mount(root, services = {}) {
   };
   function showExport() {
     const geo=coverGeometry(book.settings,pages.length);
-    part('exportInfo').textContent=pages.length+' interior pages · '+inches(book.settings.width)+' × '+inches(book.settings.height)+' in trim.';
-    part('coverInfo').textContent='Cover '+inches(geo.width)+' × '+inches(geo.height)+' in with bleed. Spine '+inches(geo.spine)+' in ('+
-      (book.settings.spineOverride==null?'estimate; confirm with printer':'publisher width')+').';
-    button('interior').disabled=!pages.length;
+    const trim=inches(book.settings.width)+' × '+inches(book.settings.height)+' in';
+    part('exportInfo').textContent=pages.length ?
+      'Front cover, '+pages.length+' inside '+(pages.length===1?'page':'pages')+' and back cover · '+trim+'. Saves to Downloads.' :
+      'Add a page to download the full book. You can still download the cover.';
+    part('coverInfo').textContent=inches(geo.width)+' × '+inches(geo.height)+' in with bleed. Spine '+inches(geo.spine)+' in'+
+      (book.settings.spineOverride==null?' (estimate). Confirm with your printer.':'.');
+    button('full').disabled=button('interior').disabled=!pages.length;
     dialog('export').showModal();
+    if(pages.length)button('full').focus();
   }
-  async function exportPDF(wrap,signal) {
+  async function saveFile(blob,suffix,signal) {
+    signal.throwIfAborted();
+    const name=exportName((book.settings.title || '').replace(/^[. ]+/,''))+suffix;
+    status('Saving '+name+' to Downloads…');
+    part('progress').removeAttribute('value');
+    if(services.download) {
+      await services.download(blob,name);
+      status('Sent '+name+' to your browser. Check its downloads list.');
+      return;
+    }
+    try {
+      const path=await saveToDownloads(blob,name,signal);
+      button('openDownloads').hidden=false;
+      button('openDownloads').title=path;
+      status('Saved to '+path);
+    } catch(error) {
+      signal.throwIfAborted();
+      status('Could not confirm the save. Check Downloads or use the download link.');
+      offerBrowserDownload(dialog('download'),blob,name,error.message);
+    }
+  }
+  async function exportPDF(kind,signal) {
     close();checkFont();await pause();
     await measureFrames(signal);
-    const target=wrap?'cover':'interior', opts={...renderOptions(undefined,signal),
-      onProgress:(done,total)=>progress(done,total,'Preparing '+target+' PDF · '+done+' of '+total)};
-    status('Preparing '+target+' PDF…');
-    const blob=await (wrap?exportCoverPDF:exportBookPDF)(pages,book.items,book.settings,opts);
-    signal.throwIfAborted();
-    send(blob,exportName(book.settings.title)+'-'+target+'.pdf');status('Downloaded '+target+' PDF.');
+    const [render,suffix]={
+      full:[exportFullBookPDF,'.pdf'],interior:[exportBookPDF,'-inside.pdf'],wrap:[exportCoverPDF,'-cover.pdf'],
+    }[kind];
+    status('Preparing PDF…');
+    const blob=await render(pages,book.items,book.settings,{...renderOptions(undefined,signal),
+      onProgress:(done,total)=>progress(done,total,'Preparing PDF · '+done+' of '+total+' pages')});
+    await saveFile(blob,suffix,signal);
   }
-  async function saveProject() {
+  async function saveProject(signal) {
     close();
-    const blob=packBook(book,blobs),name=exportName(book.settings.title)+'.gsbook';
-    // A reader can close or reload the moment the download starts.
+    status('Preparing project…');
+    const blob=packBook(book,blobs);
     await flush();
-    send(blob,name);status('Portable project download started.');
+    await saveFile(blob,'.gsbook',signal);
   }
   const commands={
     essay:()=>writeEssay(null,book.settings),editEssay:()=>writeEssay(currentEssay(),book.settings),
-    deleteEssay,undoEssay,
+    deleteEssay,undoEssay,undoDrawing,findDrawings:()=>job(findDrawings,{progress:true}),
     review:reviewSource,checkExport:reviewSource,redetect:()=>job(findPanels,{progress:true}),
     process:()=>job(processArtwork,{progress:true}),
     comics:()=>showAdd('comic'), drawings:()=>showAdd('drawing'),project:()=>dialog('project').showModal(),
@@ -811,7 +960,8 @@ export function mount(root, services = {}) {
       book.pageInk[target]=[...(book.pageInk[target] || []),...book.pageInk[id]];
       delete book.pageInk[id];changed();rebuild();status('Paint moved to this page.');
     },
-    save:()=>job(saveProject),
+    save:()=>saveJob(saveProject),
+    openDownloads:()=>openDownloads().catch(error=>status(error.message+' Open Downloads manually.')),
     relink:()=>{importKind='relink';close();input('folder').click();},
     font:()=>input('font').click(),coverFile:()=>input('cover').click(),export:showExport,
     shuffle:remix,undoShuffle:undoRemix,earlier:()=>neighbor(-1),later:()=>neighbor(1), prev:()=>selectPage(pages[pages.indexOf(currentPage())-1]),
@@ -819,11 +969,14 @@ export function mount(root, services = {}) {
   };
   root.addEventListener('click',ev=>{
     const el=ev.target.closest('button');if(!el)return;
+    if(el.dataset.view){drawingView=el.dataset.view;inspector();requestProof();return;}
     if(el.dataset.list) {
       list=el.dataset.list;
       if(list==='sources' && book.items.length) selectSource(selectedItem || book.items[0].id);
       if(list==='pages' && !currentPage()?.placements.some(p=>p.itemId===selectedItem)) selectedItem=currentPage()?.placements[0]?.itemId || null;
-      renderList();inspector();requestProof();return;
+      renderList();inspector();requestProof();
+      part('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+      return;
     }
     if(el.dataset.tab) {tab=el.dataset.tab;inspector();updateNavigation();requestProof();return;}
     const a=el.dataset.act;if(!a)return;
@@ -831,7 +984,7 @@ export function mount(root, services = {}) {
     if(commands[a]) {
       try {commands[a]();} catch(e){status(e.message);if(a==='save')close();}
     } else if(a==='edit' || a==='addDrawing') void job(()=>editSource(a==='addDrawing'));
-    else if(a==='interior' || a==='wrap')void job(signal=>exportPDF(a==='wrap',signal),{progress:true});
+    else if(['full','interior','wrap'].includes(a))void saveJob(signal=>exportPDF(a,signal));
     else if(a==='zoom')void job(async signal=>{
       const group=currentPage()?.groupId;
       const spread=tab!=='cover' && !detachedItem() && currentPage()?.kind==='art' && group?.startsWith('spread/') ?
@@ -845,7 +998,7 @@ export function mount(root, services = {}) {
         body.replaceChildren(...leaves);
       } else {
         part('zoomTitle').textContent=part('proofTitle').textContent;
-        replaceProof(body,await mainProof(1900,signal));
+        showPreview(body,await mainProof(1900,signal));
       }
       dialog('zoom').showModal();
     });
@@ -874,10 +1027,19 @@ export function mount(root, services = {}) {
     const choice=formats.find(([name])=>name===part('preset').value);
     if(choice)updateSettings({width:choice[1],height:choice[2]});
   };
-  part('item').onchange=e=>{selectedItem=e.target.value;inspector();};
+  part('item').onchange=e=>{
+    selectedItem=e.target.value;inspector();updateNavigation();requestProof();
+    if(list==='sources')part('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  };
   part('capture').onchange=e=>{
     const item=currentItem();if(!item || item.kind!=='comic')return;
     item.capture=e.target.value || undefined;changed();rebuild({focusItem:item.id});
+  };
+  part('drawingColor').onchange=e=>{
+    const item=currentItem();if(item?.kind!=='drawing')return;
+    item.edits={...item.edits,colorMode:e.target.value};
+    changed();rebuild({focusItem:item.id});
+    status('Drawing color updated.');
   };
   part('layout').onchange=e=>{
     const item=currentItem();if(!item)return;
@@ -893,13 +1055,15 @@ export function mount(root, services = {}) {
   part('include').onchange=e=>{
     const item=currentItem();if(!item || item.coverOnly)return;
     item.excluded=!e.target.checked;
-    list='sources';changed();rebuild({focusItem:item.id});status(item.excluded?'Omitted from the interior.':'Included in the interior.');
+    list='sources';changed();rebuild({focusItem:item.id});status(item.excluded?'Removed from book pages.':'Included in book pages.');
   };
   root.addEventListener('keydown',e=>{
     if(dialog('essay').open)return;
-    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !action && essayHistory.length &&
+    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !action && (essayHistory.length || drawingHistory.length) &&
       !e.target.closest('input,textarea,select,dialog,[contenteditable=true]')) {
-      e.preventDefault();undoEssay();return;
+      e.preventDefault();
+      if(drawingHistory.length)undoDrawing();else undoEssay();
+      return;
     }
     if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s' && !action) {
       e.preventDefault();try{commands.save();}catch(error){status(error.message);}

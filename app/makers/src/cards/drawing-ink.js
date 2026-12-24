@@ -214,12 +214,13 @@ export function rotatedPoint([x,y],turns,reverse=false) {
   return [x,y];
 }
 
-function cropSurface(image,region,rect,edits,mode,scale) {
+function cropSurface(image,region,rect,edits,mode,scale,prepareSource) {
   const canvas=createCanvas(Math.max(1,Math.round(rect.w*scale)),Math.max(1,Math.round(rect.h*scale)));
   const {width,height}=canvas,ctx=canvas.getContext("2d",{willReadFrequently:true});
   const map=([x,y])=>[(x*image.width-rect.x)*width/rect.w,(y*image.height-rect.y)*height/rect.h];
   ctx.drawImage(image,rect.x,rect.y,rect.w,rect.h,0,0,width,height);
-  if (mode!=="original") cleanInk(canvas,edits,mode);
+  if (prepareSource) prepareSource(ctx);
+  else if (mode!=="original") cleanInk(canvas,edits,mode);
   for (const box of region.exclude || []) {
     const [x,y]=map([box.x,box.y]), [right,bottom]=map([box.x+box.w,box.y+box.h]);
     ctx.clearRect(x,y,right-x,bottom-y);
@@ -249,8 +250,8 @@ export function drawInk(image,rawRegion,edits={},options={}) {
   const referenceScale=guideNeeded?Math.min(1,sourceEditSize/max):scale;
   const mode=sourceColorMode(image,rect,edits.colorMode);
   options.onSource?.(mode,max);
-  const work=cropSurface(image,region,rect,edits,mode,Math.max(scale,referenceScale));
-  const guide=work.scale===referenceScale?work:cropSurface(image,region,rect,edits,mode,referenceScale);
+  const work=cropSurface(image,region,rect,edits,mode,Math.max(scale,referenceScale),options.prepareSource);
+  const guide=work.scale===referenceScale?work:cropSurface(image,region,rect,edits,mode,referenceScale,options.prepareSource);
   const {ctx,map}=work;
   let canvas;
   const pitch=Math.max(2,Math.round(Math.min(rect.w,rect.h)*referenceScale/80));

@@ -119,7 +119,7 @@ export function packBook(book, blobs) {
   new DataView(length.buffer).setUint32(0,text.length,true);
   const originals = checked.files.map(f=>{
     const blob = blobs.get(f.id);
-    if (!(blob instanceof Blob) || blob.size !== f.size) throw Error('Reconnect ' + f.path + ' before saving a portable project.');
+    if (!(blob instanceof Blob) || blob.size !== f.size) throw Error('Reconnect ' + f.path + ' before saving this project.');
     return blob;
   });
   return new Blob([signature,length,text,...originals],{type:'application/octet-stream'});

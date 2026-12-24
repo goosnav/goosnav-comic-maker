@@ -41,7 +41,7 @@ export function sourceRect(region, width, height) {
 
 const luma = (data,i) => (data[i]*54 + data[i+1]*183 + data[i+2]*19)/256;
 
-export function findRegions({data, width, height}, ink) {
+export function findRegions({data, width, height}, ink, groupDetails) {
   // One occupied cell bridges small gaps between the limbs, head and body.
   // Keep the original ink bounds inside each component so the card stays tight.
   const step = Math.max(2, Math.round(Math.min(width,height) / 160));
@@ -55,8 +55,9 @@ export function findRegions({data, width, height}, ink) {
     }
   }
   const owned = new Map();
-  const regions = [], queue = new Int32Array(cells.length);
+  const regions = [], faint = [], queue = new Int32Array(cells.length);
   const minInk = Math.max(4, width * height * 0.000085);
+  const cutoff = groupDetails ? minInk/2 : minInk;
   for (let seed = 0; seed < cells.length; seed++) {
     if (!cells[seed]) continue;
     let left=cols, right=0, top=rows, bottom=0, head=0, tail=1, count=cells[seed];
@@ -77,17 +78,33 @@ export function findRegions({data, width, height}, ink) {
         }
       }
     }
-    if (count < minInk || (right-left + bottom-top < 2 && count < 2*minInk)) continue;
+    if (count < cutoff || (right-left + bottom-top < 2 && count < 2*minInk)) continue;
     const padding = Math.max(2, Math.round(step/2));
     const x=Math.max(0, left*step-padding), y=Math.max(0,top*step-padding);
     const region = { x:x/width, y:y/height,
       w:(Math.min(width,(right+1)*step+padding)-x)/width,
       h:(Math.min(height,(bottom+1)*step+padding)-y)/height };
-    regions.push(region);
+    (count < minInk ? faint : regions).push(region);
     owned.set(region,queue.slice(0,tail));
   }
+  // Attach details before building neighboring masks. Faint marks can add
+  // to a drawing's ink, but never become drawings by themselves.
+  if (groupDetails) {
+    for (const [owner,parts] of groupDetails(regions,faint)) {
+      const occupied = [owner,...parts].flatMap(r => Array.from(owned.get(r)));
+      owned.set(owner,Int32Array.from(occupied));
+      for (const part of parts) {
+        owned.delete(part);
+        const x = Math.min(owner.x,part.x), y = Math.min(owner.y,part.y);
+        owner.w = Math.max(owner.x+owner.w,part.x+part.w)-x;
+        owner.h = Math.max(owner.y+owner.h,part.y+part.h)-y;
+        owner.x = x; owner.y = y;
+      }
+    }
+  }
   // A disconnected eye, label, or ornament fully inside a drawing occupies the same card.
-  const outer = regions.filter((a,i) => !regions.some((b,j) =>
+  const candidates = groupDetails ? regions.filter(a => owned.has(a)) : regions;
+  const outer = candidates.filter((a,i) => !candidates.some((b,j) =>
     i !== j && a.x >= b.x && a.y >= b.y && a.x+a.w <= b.x+b.w && a.y+a.h <= b.y+b.h &&
     (a.w*a.h < b.w*b.h || i > j)));
   // A rectangular crop can overlap another character even when their ink

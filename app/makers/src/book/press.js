@@ -85,7 +85,9 @@ function artOp(item,{crop,x,y,w,h,framePad=0,panelIndex},dx=0,dy=0) {
 }
 function cover(pages,items,s) {
   const g=coverGeometry(s,pages.length);
-  const ops=[], trim=s.width, ht=s.height, back=g.bleed, front=back+trim+g.spine;
+  const trim=s.width, ht=s.height, back=g.bleed, front=back+trim+g.spine;
+  const side=x=>({x,y:g.bleed,width:trim,height:ht,ops:[]});
+  const frontPage=side(front),backPage=side(back),spineOps=[];
   const pad=Math.min(.58,trim*.11,ht*.11);
   const y=g.bleed+pad,w=trim-2*pad,h=ht-2*pad;
   const x=front+pad;
@@ -94,11 +96,12 @@ function cover(pages,items,s) {
   if (s.coverArtId && !coverItem) throw Error('The selected cover artwork is missing.');
   const size=clamp(Math.min(w*9.8,h*10.5),16,82);
   if (s.border!=='none') {
-    for (const start of [back,front]) {
+    for (const {x:start,ops} of [backPage,frontPage]) {
       ops.push(rule(start+pad*.55,g.bleed+pad*.55,trim-pad*1.1,ht-pad*1.1,s.coverInk,.015));
       if (s.border==='double') ops.push(rule(start+pad*.70,g.bleed+pad*.70,trim-pad*1.4,ht-pad*1.4,s.coverInk,.006));
     }
   }
+  const ops=frontPage.ops;
   const titleY=coverItem?0:.08;
   ops.push(text(s.title,[x,y+h*titleY,w,h*(coverItem ? .25 : .40)],{...face,size,role:'display',align:'center',vertical:'center'}));
   ops.push(text(s.subtitle,[x,y+h*(coverItem ? .26 : .52),w,h*.12],{...face,size:clamp(size*.37,8,24),align:'center',vertical:'center'}));
@@ -120,16 +123,16 @@ function cover(pages,items,s) {
     }
   }
   ops.push(text(s.author,[x,y+h*.84,w,h*.15],{...face,size:clamp(size*.43,8,28),align:'center',vertical:'center'}));
-  ops.push(text(s.coverBackTitle,[back+pad,y+h*.17,w,h*.18],{...face,size:clamp(size*.6,12,36),role:'display',vertical:'bottom'}));
-  ops.push(text(s.coverBack,[back+pad,y+h*(s.coverBackTitle ? .39 : .10),w,h*(s.coverBackTitle ? .49 : .78)],{...face,size:16,leading:1.24,vertical:s.coverBackTitle?'top':'center'}));
+  backPage.ops.push(text(s.coverBackTitle,[back+pad,y+h*.17,w,h*.18],{...face,size:clamp(size*.6,12,36),role:'display',vertical:'bottom'}));
+  backPage.ops.push(text(s.coverBack,[back+pad,y+h*(s.coverBackTitle ? .39 : .10),w,h*(s.coverBackTitle ? .49 : .78)],{...face,size:16,leading:1.24,vertical:s.coverBackTitle?'top':'center'}));
   if (g.spine>=.115 && (s.spineTitle || s.title)) {
     const spineX=back+trim+g.spine/2;
-    ops.push(text(s.spineTitle || s.title,[-h/2,-g.spine*.36,h,g.spine*.72],{
+    spineOps.push(text(s.spineTitle || s.title,[-h/2,-g.spine*.36,h,g.spine*.72],{
       ...face,role:'display',size:Math.min(20,g.spine*48),minSize:4,align:'center',vertical:'center',
       rotate:{x:spineX,y:g.bleed+ht/2},
     }));
   }
-  return {...g,id:'cover',background:s.coverColor,ops};
+  return {...g,id:'cover',background:s.coverColor,frontPage,backPage,ops:[...frontPage.ops,...backPage.ops,...spineOps]};
 }
 
 let measurer;
@@ -299,16 +302,18 @@ function rasterText(line) {
   drawLine(ink,{...line,x:left/scale,y:above/scale},scale);
   return {canvas,x:line.x-left/scale,y:line.y-above/scale,w:canvas.width/scale,h:canvas.height/scale};
 }
-async function printPage(pdf,spec,s,options) {
+async function printPage(pdf,spec,s,options,view=spec) {
   const images={},fonts={};
-  const commands=['q 72 0 0 -72 0 '+n(spec.height*72)+' cm',
+  // The full book uses a trim-size window on each side of the cover. Keep
+  // artwork and paint in wrap coordinates, but emit only this side's text.
+  const commands=['q 72 0 0 -72 '+n(-(view.x??0)*72)+' '+n((view.height+(view.y??0))*72)+' cm',
     rgb(spec.background)+' rg 0 0 '+n(spec.width)+' '+n(spec.height)+' re f'];
   async function drawImage(image,box) {
     const name='Im'+(Object.keys(images).length+1);
     images[name]=await embedCanvas(pdf,image,spec.background,options.signal);
     commands.push('q '+[box.w,0,0,-box.h,box.x,box.y+box.h].map(n).join(' ')+' cm /'+name+' Do Q');
   }
-  for (const op of spec.ops) {
+  for (const op of view.ops) {
     options.signal?.throwIfAborted();
     if (op.kind==='art') {
       const image=await artCanvas(op,s.printPpi,options,s);
@@ -347,21 +352,32 @@ async function printPage(pdf,spec,s,options) {
     commands.push('S');
   }
   commands.push('Q');
-  pdf.addPage(spec,commands,images,fonts);
+  pdf.addPage(view,commands,images,fonts);
 }
-export async function exportBookPDF(pages,items,input,options={}) {
+async function printBook(pages,items,input,options,includeCovers) {
   if (!pages.length) throw Error('Add artwork, an essay or a front-matter page to export the book.');
   const s=settings(input), all=itemMap(items), pdf=new PrintPDF();
   try {
-    for (const [i,page] of pages.entries()) {
+    const wrap=includeCovers?cover(pages,all,s):null;
+    const total=pages.length+(wrap?2:0);
+    async function add(spec,view) {
       options.signal?.throwIfAborted();
-      await printPage(pdf,matter(page,all,s),s,options);
-      options.onProgress?.(i+1,pages.length);
+      await printPage(pdf,spec,s,options,view);
+      options.onProgress?.(pdf.pages.length,total);
       await new Promise(resolve=>setTimeout(resolve,0));
     }
+    if(wrap)await add(wrap,wrap.frontPage);
+    for (const page of pages) await add(matter(page,all,s));
+    if(wrap)await add(wrap,wrap.backPage);
     options.signal?.throwIfAborted();
-    return pdf.finish(s.title || 'Book interior');
+    return pdf.finish(s.title || (wrap?'Book':'Book interior'));
   } finally {clearBookImageCache();}
+}
+export function exportBookPDF(pages,items,input,options={}) {
+  return printBook(pages,items,input,options,false);
+}
+export function exportFullBookPDF(pages,items,input,options={}) {
+  return printBook(pages,items,input,options,true);
 }
 export async function exportCoverPDF(pages,items,input,options={}) {
   const s=settings(input),pdf=new PrintPDF();

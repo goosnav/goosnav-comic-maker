@@ -6,7 +6,7 @@ const number = (key, caption, attrs = '') => input(key,caption,`type="number" st
 const text = (key, caption, rows) => `<label><span>${caption}</span><textarea data-setting="${key}" rows="${rows}"></textarea></label>`;
 const toggle = (key,caption) => `<label class="bk-check"><input type="checkbox" data-setting="${key}">${caption}</label>`;
 const processing = attr=>`
-  <label class="bk-check"><input type="checkbox" data-${attr}="processInk">Ink and sharpen pencil scans</label>
+  <label class="bk-check"><input type="checkbox" data-${attr}="processInk">Sharpen scans and turn drawings into black ink</label>
   <label class="bk-check"><input type="checkbox" data-${attr}="normalizeFrames">Normalize frame widths</label>
   <details class="bk-frames" hidden>
     <summary>Frame width <span></span></summary>
@@ -44,6 +44,7 @@ export function syncFrameControls(mode,width,enabled,measurement) {
 }
 const select = (key,caption,choices) => `<label><span>${caption}</span><select data-setting="${key}">${choices.map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label>`;
 export const formats = [
+  ['Digest (zine)',9,6],
   ['Royal landscape',9.21,6.14],['Royal portrait',6.14,9.21],['US Letter',8.5,11],
   ['Half Letter landscape',8.5,5.5],['Square',8,8],['Tabloid',11,17],
 ];
@@ -58,17 +59,22 @@ const closeWindow = title => `<button type="button" class="fw-close" data-act="c
 export function buildBookView(root, fonts) {
   root.innerHTML = `<div class="bk-studio">
     <header class="bk-toolbar production-tabs"><h2><span>Goosnav</span> Book Maker</h2><nav aria-label="Book commands">
-      ${command('comics','folder-open','Add comics…','Comics…',true)}${command('drawings','photos','Add drawings…','Drawings…')}
-      ${command('essay','file','Add essay…','Essay…')}${command('project','file','Project…','Project…')}${command('export','save','Export PDF…','Export…')}</nav></header>
+      ${command('comics','folder-open','Add comics…','Comics…',true)}${command('drawings','photos','Add drawings…','Draw…')}
+      ${command('essay','file','Add essay…','Essay…')}${command('project','file','Project…','Project…')}${command('export','save','Download PDF…','PDF…')}</nav></header>
     <div class="bk-work">
       <aside class="bk-rail" aria-label="Book navigation"><div class="bk-switch production-editions" aria-label="Navigation view">
         <button data-list="pages" aria-pressed="true">Pages</button><button data-list="sources" aria-pressed="false">Sources</button></div>
         <div class="bk-list" data-part="list" role="list" aria-label="Page previews"></div>
         <div class="bk-reorder"><button data-act="earlier" aria-label="Move page earlier" title="Move earlier">↑</button>
         <button data-act="later" aria-label="Move page later" title="Move later">↓</button><span data-part="listCount"></span></div>
-        <div class="bk-arrange"><button data-act="review" hidden></button><button data-act="shuffle" title="Change comic order and drawing pairings">Reshuffle art</button><button data-act="undoShuffle" hidden>Undo shuffle</button><button data-act="undoEssay" hidden>Undo essay change</button></div>
+        <div class="bk-arrange"><button data-act="undoDrawing" hidden>Undo delete</button><button data-act="review" hidden></button><button data-act="shuffle" title="Change comic order and drawing pairings">Reshuffle art</button><button data-act="undoShuffle" hidden>Undo shuffle</button><button data-act="undoEssay" hidden>Undo essay change</button></div>
       </aside>
       <section class="bk-proof" aria-label="Book proof"><header class="fw-heading"><h3 data-part="proofTitle"></h3><span data-part="dimensions"></span></header>
+        <div class="bk-switch production-editions bk-drawing-view" role="group" aria-label="Drawing view" data-part="drawingView" hidden>
+          <button data-view="highlight" aria-pressed="true">Highlight</button>
+          <button data-view="isolate" aria-pressed="false">Drawing only</button>
+          <button data-view="print" aria-pressed="false">Print preview</button>
+        </div>
         <div class="bk-mat" data-part="mat"><div class="bk-sheet" data-part="paper"></div></div>
         <div class="bk-proof-foot"><div><button data-act="prev" aria-label="Previous page">‹</button><button data-act="next" aria-label="Next page">›</button></div>
           <span data-part="position"></span><div class="bk-proof-tools"><button data-act="paint">Paint page…</button><button data-act="zoom">Enlarge proof</button></div></div>
@@ -85,12 +91,17 @@ export function buildBookView(root, fonts) {
           </div>
           <div data-section="art">
             <label><span>Artwork</span><select data-part="item"></select></label>
+            <label><span>Drawing color</span><select data-part="drawingColor">
+              <option value="auto">Use book setting</option><option value="ink">Black ink</option>
+              <option value="original">Original colors</option><option value="color-paper">Color without paper</option>
+            </select></label>
             <label><span>Source area</span><select data-part="capture"></select></label>
             <label><span>Placement</span><select data-part="layout"></select></label>
             <label><span>Panel spacing</span><select data-part="spacing"></select></label>
             <div data-part="scale" class="bk-measure"></div>
-            <div class="bk-stack"><button data-act="edit">Edit panels…</button><button data-act="addDrawing">Select another drawing…</button></div>
-            <label class="bk-check"><input type="checkbox" data-part="include">Include in interior</label>
+            <div class="bk-stack"><button data-act="edit">Edit panels…</button><button data-act="addDrawing">Select another drawing…</button>
+              <button data-act="findDrawings">Find drawings again on this sheet…</button></div>
+            <label class="bk-check"><input type="checkbox" data-part="include">Include in book pages</label>
           </div>
           <fieldset data-part="unplacedInk" hidden><legend>Paint from a previous layout</legend>
             <label><span>Original page</span><select data-part="paintSource"></select></label>
@@ -135,7 +146,7 @@ export function buildBookView(root, fonts) {
         </section></div>
       </aside>
     </div>
-    <footer class="bk-status status"><span role="status" aria-live="polite" data-part="status"></span><progress data-part="progress" hidden></progress><button data-act="cancel" hidden>Cancel</button></footer>
+    <footer class="bk-status status"><span role="status" aria-live="polite" data-part="status"></span><progress data-part="progress" hidden></progress><button data-act="cancel" hidden>Cancel</button><button data-act="openDownloads" hidden>Open Downloads</button></footer>
     <details class="bk-notes" data-part="notes" hidden><summary>Import notes</summary><ul></ul></details>
     <input type="file" data-input="folder" webkitdirectory multiple hidden>
     <input type="file" data-input="files" accept="${mediaAccept}" multiple hidden>
@@ -159,14 +170,24 @@ export function buildBookView(root, fonts) {
       <p data-part="addHint"></p><button class="primary" data-act="chooseFolder">Choose folder…</button><button data-act="chooseFiles">Choose files…</button>
       <footer><button data-act="close">Cancel</button></footer></div></dialog>
     <dialog class="bk-dialog" data-dialog="project" aria-labelledby="bk-project-title"><header class="titlebar"><h2 id="bk-project-title">Book project</h2>${closeWindow('project')}</header><div>
-      <p>Save an editable book with its essays, original scans, page order, and font.</p>
-      <button class="primary" data-act="save">Save project…</button><button data-act="open">Open project…</button>
+      <p>Save a .gsbook file in Downloads to keep editing later. It includes your scans, edits, page order, essays and font.</p>
+      <button class="primary" data-act="save">Save project to Downloads</button><button data-act="open">Open project…</button>
       <button data-act="setup">Book setup…</button><button data-act="relink">Reconnect source folder…</button>
       <footer><button data-act="new">New book…</button><button data-act="close">Close</button></footer></div></dialog>
-    <dialog class="bk-dialog" data-dialog="export" aria-labelledby="bk-export-title"><header class="titlebar"><h2 id="bk-export-title">Print PDFs</h2>${closeWindow('export')}</header><div>
-      <p data-part="exportInfo"></p><button data-act="checkExport" hidden></button>
-      <button class="primary" data-act="interior">Interior PDF</button><button data-act="wrap">Wrap cover PDF</button>
-      <p class="bk-hint" data-part="coverInfo"></p><footer><button data-act="close">Close</button></footer></div></dialog>
+    <dialog class="bk-dialog" data-dialog="export" aria-labelledby="bk-export-title"><header class="titlebar"><h2 id="bk-export-title">Download PDF</h2>${closeWindow('export')}</header><div>
+      <p data-part="exportInfo"></p>
+      <button class="primary" data-act="full">Download full PDF</button>
+      <button data-act="checkExport" hidden></button>
+      <details class="bk-print-options"><summary>Separate files for a print shop</summary>
+        <div class="bk-stack"><button data-act="interior">Inside pages only</button><button data-act="wrap">Cover with spine and bleed</button>
+        <p class="bk-hint" data-part="coverInfo"></p></div></details>
+      <footer><button data-act="close">Close</button></footer></div></dialog>
+    <dialog class="bk-dialog" data-dialog="download" aria-labelledby="bk-download-title"><header class="titlebar"><h2 id="bk-download-title">Couldn’t confirm the save</h2>${closeWindow('download')}</header><div>
+      <p role="alert"></p><p>Check Downloads first. If the file is missing, use this link and check your browser’s downloads list.</p>
+      <a></a><footer><button data-act="close">Close</button></footer></div></dialog>
+    <dialog class="bk-dialog" data-dialog="saveError" aria-labelledby="bk-save-error"><header class="titlebar"><h2 id="bk-save-error">Couldn’t prepare the file</h2>${closeWindow('error')}</header><div>
+      <p role="alert" data-part="saveReason"></p>
+      <footer><button data-act="relink">Reconnect source folder…</button><button data-act="close">Close</button></footer></div></dialog>
     <dialog class="bk-dialog bk-zoom" data-dialog="zoom" aria-label="Enlarged book proof"><header class="titlebar"><h2 data-part="zoomTitle"></h2>${closeWindow('proof')}</header><div data-part="zoomBody"></div></dialog>
   </div>`;
 }

@@ -2,6 +2,10 @@ import {findRegions, sourceRect} from '../cards/drawing-regions.js';
 import {grayPixels} from '../comic/imaging.mjs';
 import {groupRows} from '../comic/layout.mjs';
 import {unionRects} from './strip-gaps.js';
+import {frameInk} from './frame-ink.js';
+import {findFrames} from './frame-recovery.js';
+import {sharedPanels} from './shared-frame.js';
+import {measurePanelEdges} from './panel-edges.js';
 
 const area = box => box.w * box.h;
 const right = box => box.x + box.w;
@@ -183,9 +187,90 @@ export function cardDrawingRegions(regions,raster,onMark) {
   return selected;
 }
 
+// A scanner streak can span most of a sheet. The grid's generous crop
+// padding makes its area look substantial, so check actual ink thickness.
+function scanLine(region,ink,width,height) {
+  const {x,y,w,h} = sourceRect(region,width,height);
+  const horizontal = w >= h;
+  const length = Math.max(w,h), depth = Math.min(w,h);
+  if (length < (horizontal ? width : height)*.2 || length < depth*8) return false;
+  const limit = Math.max(3,Math.round(Math.min(width,height)*.008));
+  let total = 0;
+  const counts = new Uint32Array(depth);
+  for (let across=0; across<depth; across++) {
+    const start = y*width+x+across*(horizontal ? width : 1);
+    for (let along=0; along<length; along++) {
+      counts[across] += ink[start+along*(horizontal ? 1 : width)];
+    }
+    total += counts[across];
+  }
+  // Tolerate isolated specks and a few pixels of slope.
+  let band = 0;
+  for (let i=0; i<depth; i++) {
+    band += counts[i] - (i>=limit ? counts[i-limit] : 0);
+    if (band>=length*.25 && band>=total*.9) return true;
+  }
+  return false;
+}
+
+// The grid deliberately bridges small gaps between strokes of a figure.
+// Use the comic frame detector to separate close or shared borders within
+// one such island. Leave unrelated loose drawings and their masks intact.
+function splitDrawingFrames(drawings,ink,width,height) {
+  const boxes = findFrames(ink,width,height).boxes
+    .flatMap(box => sharedPanels(ink,width,box))
+    .filter(box => measurePanelEdges(ink,width,box));
+  if (boxes.length<2) return drawings;
+  const panels = boxes.map(b => ({x:b.x/width,y:b.y/height,w:b.w/width,h:b.h/height,framed:true}));
+  const outside = ink.slice();
+  for (const b of boxes) {
+    for (let y=b.y; y<bottom(b); y++) outside.fill(0,y*width+b.x,y*width+right(b));
+  }
+  return drawings.flatMap(drawing => {
+    const parts = panels.filter(p => {
+      const [dx,dy] = overlap(p,drawing);
+      return dx>0 && dy>0 && dx*dy>=.98*area(p);
+    });
+    // A pair of windows inside an illustration is not a comic grid. The
+    // frames must explain nearly all of the ink, allowing for margin notes.
+    if (parts.length<2 || parts.reduce((sum,p)=>sum+area(p),0)<.55*area(drawing)) return drawing;
+    const box = sourceRect(drawing,width,height);
+    let total = 0, left = 0;
+    for (let y=box.y; y<bottom(box); y++) for (let x=box.x; x<right(box); x++) {
+      total += ink[y*width+x];
+      left += outside[y*width+x];
+    }
+    if (left>total*.015) return drawing;
+    if (drawing.exclude) for (const p of parts) p.exclude = drawing.exclude;
+    return parts;
+  });
+}
+
+// Steam, motion lines and similar small accents can break into several
+// islands when the browser downsamples a scan. Only attach them directly
+// above a single, much larger subject and well inside its horizontal span.
+function accentsAbove(regions,faint) {
+  const groups = new Map();
+  const subjects = regions.filter(r => r.h>=.12 && r.w>=.1);
+  for (const mark of [...regions,...faint]) {
+    if (mark.w>.09 || mark.h>.06) continue;
+    const matches = subjects.filter(r => {
+      const gap = r.y-bottom(mark);
+      return gap>=0 && gap<=.012 && area(mark)<area(r)*.08 &&
+        mark.x>=r.x+r.w*.12 && right(mark)<=right(r)-r.w*.12;
+    });
+    if (matches.length!==1) continue;
+    const [owner] = matches;
+    if (!groups.has(owner)) groups.set(owner,[]);
+    groups.get(owner).push(mark);
+  }
+  return groups;
+}
+
 export function bookDrawingRegions(raster) {
-  const regions = findRegions(raster);
-  if (regions.length < 2) return regions;
+  const {width,height} = raster, ink = frameInk(raster);
+  const regions = findRegions(raster,undefined,accentsAbove).filter(r => !scanLine(r,ink,width,height));
+  if (!regions.length) return [];
   const drawings = groupDrawingParts(regions,raster);
   const main = drawings.reduce((a,b) => area(a) >= area(b) ? a : b);
   const largest = area(main);
@@ -212,7 +297,8 @@ export function bookDrawingRegions(raster) {
     if (owner) Object.assign(owner,unionRects([owner,mark]));
     else skipped = true;
   }
-  const ordered = groupRows(selected).flat().map(i => selected[i]);
+  const separated = splitDrawingFrames(selected,ink,width,height);
+  const ordered = groupRows(separated).flat().map(i => separated[i]);
   if (skipped) ordered[0].warning = 'Small marks skipped. Check the source sheet for missed drawings.';
   return ordered;
 }

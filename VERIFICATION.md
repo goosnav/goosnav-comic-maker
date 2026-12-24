@@ -1,5 +1,28 @@
 # Verification
 
+## 2026-12-23 — Book Maker drawings and downloads
+
+Chrome and Playwright WebKit each found 31 drawings on the same six local
+scans. Both six-panel sheets produced six separate drawings apiece. All four
+scanner streaks were skipped. Detached steam stayed with its drawing. The
+scans and generated files stayed outside the repository.
+
+Each browser saved a 16-page full PDF and reopened a portable project from
+an isolated Downloads directory. All 16 pages measured 648 × 432 points
+(9 × 6 inches). Rendered artwork pages contained 31 pictures and no pixels
+where blue exceeded red by more than 25 levels. The embedded scans matched
+their original files byte for byte.
+
+The old embedded download reported success in WebKit even when the browser
+blocked the file. The updated browser tests exercise both confirmed local
+writes and manual download links after a failed write. They also cover
+reopening an older draft, reconnecting originals, rescanning, switching
+views, removing a drawing and undoing changes.
+
+`./verify.sh` passed with 96 tests and 12 skips. Five require the optional
+Art Bot checkout and seven require private TIFF fixtures. The seven Node
+detection and shuffle cases passed. The browser commands are in the README.
+
 ## 2026-11-22 — complete-frame cropping (0.2.1)
 
 Executed in an isolated Linux/Python 3.12 environment, using the locked project

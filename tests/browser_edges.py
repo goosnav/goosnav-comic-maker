@@ -326,6 +326,13 @@ def maker_checks(page, work, source):
             panel.locator(f'[data-act={action}]:visible').first.click()
         return event.value.path()
 
+    def save_book(action, suffix):
+        path = work/'book-downloads'/('Retained title' + suffix)
+        book.locator(f'[data-act={action}]:visible').first.click()
+        expect(book.locator('[data-part=status]')).to_have_text('Saved to ' + str(path), timeout=60000)
+        expect(book.locator('[data-act=openDownloads]')).to_be_visible()
+        return path.read_bytes()
+
     expect(page.locator('.maker-frame[src]')).to_have_count(0)
     select('cards')
     expect(cards.locator('[data-part=auto-color]')).not_to_be_checked()
@@ -342,10 +349,17 @@ def maker_checks(page, work, source):
     select('book')
     expect(book.locator('[data-setting=title]:visible')).to_have_value('Retained title')
     book.locator('[data-act=project]').click()
-    assert download(book, 'save').stat().st_size > source.stat().st_size
-    for action in ['interior', 'wrap']:
+    project_bytes = save_book('save', '.gsbook')
+    assert project_bytes.startswith(b'GOOSNAV BOOK 1\n') and project_bytes.endswith(source.read_bytes())
+    for action, suffix in [('full', '.pdf'), ('interior', '-inside.pdf'), ('wrap', '-cover.pdf')]:
         book.locator('[data-act=export]').click()
-        assert download(book, action).read_bytes().startswith(b'%PDF-')
+        options = book.locator('.bk-print-options')
+        if action != 'full' and options.get_attribute('open') is None:
+            options.locator('summary').click()
+        pdf = save_book(action, suffix)
+        assert pdf.startswith(b'%PDF-') and pdf.endswith(b'%%EOF\n')
+        if action == 'full':
+            assert pdf.count(b'/Type /Page ') == 5 and pdf.count(b'/MediaBox [0 0 648 432]') == 5
 
     select('cards')
     has_engine = (Path(__file__).resolve().parents[1]/'vendor/art-bot/artbot/strip.py').is_file()
@@ -428,7 +442,7 @@ def main():
                 image.save(source)
                 with socket.socket() as sock:
                     sock.bind(('127.0.0.1', 0))
-                    app = create_app(Store(work/f'state-{w}'), 'test')
+                    app = create_app(Store(work/f'state-{w}'), 'test', book_downloads=work/'book-downloads')
                     server = uvicorn.Server(uvicorn.Config(app, log_level='warning'))
                     thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
                     thread.start()

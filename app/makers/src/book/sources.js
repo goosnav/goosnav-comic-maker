@@ -1,7 +1,7 @@
 import {openScan,releaseImage} from '../cards/drawing-source.js';
 import {drawInk} from '../cards/drawing-ink.js';
 import {editDrawing} from '../cards/drawing-editor.js';
-import {wholePage,normalizedRegion} from '../cards/drawing-regions.js';
+import {wholePage,normalizedRegion,unit} from '../cards/drawing-regions.js';
 import {createCanvas} from '../paint/raster-surfaces.mjs';
 import {preparePrintSurface} from './print-surface.js';
 import {normalizeFrame} from './frame-width.js';
@@ -119,11 +119,47 @@ export function refreshBookPanels(blob,item,measureOnly=false) {
     return comicRecord(image,item,angle);
   });
 }
-export async function inspectBookFile(blob,{kind='comic',name=blob.name||'Scan',signal,onProgress}={}) {
+
+// A slightly crooked grid can look like a single connected drawing. Retry
+// only that case. Map confirmed frames back to source-sheet lassos so the
+// brush, saved crops and neighboring panel edges stay in scan coordinates.
+function drawingRegions(sample) {
+  const raster=pixels(sample),found=bookDrawingRegions(raster);
+  if(found.length!==1 || found[0].w*found[0].h<.12)return found;
+  const angle=estimateCorrection(raster);
+  if(!angle)return found;
+  const aligned=sheetCanvas(sample,angle);
+  try {
+    const regions=bookDrawingRegions(pixels(aligned));
+    const frames=regions.filter(region=>region.framed);
+    if(frames.length<2)return found;
+    const t=angle*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+    const original=(x,y)=>{
+      const dx=(x-.5)*aligned.width,dy=(y-.5)*aligned.height;
+      return [unit(.5+(dx*c+dy*s)/sample.width),unit(.5+(dy*c-dx*s)/sample.height)];
+    };
+    // A streak outside the original crop may reappear after rotation.
+    // Keep the old selection if splitting would lose any loose art inside.
+    const box=found[0];
+    for(const r of regions)if(!r.framed) {
+      const [x,y]=original(r.x+r.w/2,r.y+r.h/2);
+      if(x>=box.x && x<=box.x+box.w && y>=box.y && y<=box.y+box.h)return found;
+    }
+    return frames.map(({x,y,w,h})=>{
+      const polygon=[original(x,y),original(x+w,y),original(x+w,y+h),original(x,y+h)];
+      const xs=polygon.map(p=>p[0]),ys=polygon.map(p=>p[1]);
+      const left=Math.min(...xs),top=Math.min(...ys);
+      return {polygon,x:left,y:top,w:Math.max(...xs)-left,h:Math.max(...ys)-top};
+    });
+  } finally {releaseImage(aligned);}
+}
+
+export async function inspectBookFile(blob,{kind='comic',name=blob.name||'Scan',signal,onProgress,onSkip,onlyPage}={}) {
   if(!['comic','drawing','cover'].includes(kind))throw Error('Unknown book source type.');
   signal?.throwIfAborted();
   const scan=await openScan(blob), records=[];
   for(let page=0;page<scan.count;page++){
+    if(onlyPage!=null && page!==onlyPage)continue;
     signal?.throwIfAborted();
     const image=await scan.read(page);
     try {
@@ -133,11 +169,11 @@ export async function inspectBookFile(blob,{kind='comic',name=blob.name||'Scan',
       if(kind==='drawing'){
         const sample=sheetCanvas(image,0,wholePage,1100);
         let found;
-        try{found=bookDrawingRegions(pixels(sample));}finally{releaseImage(sample);}
-        for(const [i,region] of (found.length?found:[wholePage]).entries()){
+        try{found=drawingRegions(sample);}finally{releaseImage(sample);}
+        if(!found.length)onSkip?.(name+suffix+' · No drawings found. Skipped this sheet.');
+        for(const [i,region] of found.entries()){
           const drawing=drawingRecord({...base,id:crypto.randomUUID(),name:name+suffix+(found.length>1?' · drawing '+(i+1):'')},{...region,page},{colorMode:'auto'});
-          if(!found.length)drawing.warning='No clear drawing found. Check the selection.';
-          else if(region.warning)drawing.warning=region.warning;
+          if(region.warning)drawing.warning=region.warning;
           records.push(drawing);
         }
       }else if(kind==='cover'){
@@ -172,25 +208,46 @@ export function measureBookPanel(blob,item,panelIndex,settings) {
     } finally {releaseImage(art);}
   });
 }
+function drawingInk(edits,settings) {
+  const mode=edits.colorMode ?? 'auto';
+  return mode==='ink' || (mode==='auto' && settings?.processInk!==false);
+}
+
+function prepareDrawing(ctx) {
+  const raster=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
+  processPrintInk(raster,{transparentPaper:true,monochrome:true});
+  ctx.putImageData(raster,0,0);
+}
+
+// Process the scanned lines before replaying edits. This keeps a blue pen
+// black in print without recoloring the artist's brush or bucket fills.
+function drawingRenderer(settings) {
+  return (image,region,edits,options)=>{
+    const ink=drawingInk(edits,settings);
+    if(edits.paper!=null || edits.dither || edits.colorMode==='color-paper') {
+      return drawInk(image,region,ink?{...edits,colorMode:'ink'}:edits,options);
+    }
+    return drawInk(image,region,{...edits,colorMode:'original'},
+      {...options,prepareSource:ink?prepareDrawing:null});
+  };
+}
+
 export async function renderBookRegion(blob,item,rect,{maxSide=Infinity,printSide=maxSide,panels,settings,paddingRatio=0,targetRatio=paddingRatio,onProcessed}={}) {
   if(!(maxSide>0))throw Error('Invalid output size.');
   if(!rect)({crop:rect,panels}=bookArtwork(item,settings));
   return withImage(blob,item.page??0,image=>{
     const drawing=item.kind==='drawing',edits=item.edits ?? {};
-    const automatic=(!edits.colorMode || edits.colorMode==='auto') && !edits.operations?.length && !edits.dither && edits.paper==null;
-    // Source edits, including bucket fills, were defined on the editor's
-    // paper extraction. Keep those masks intact. Raw scans go straight to
-    // the print filter without a destructive first threshold.
-    const ink=drawing ? settings?.processInk!==false && edits.colorMode!=='original' : comicInk(item,settings);
+    const ink=drawing ? drawingInk(edits,settings) : comicInk(item,settings);
     const limit=ink || targetRatio || maxSide===Infinity?printSide:maxSide;
-    const finish=art=>preparePrintSurface(art,{ink,transparentPaper:drawing && automatic,paddingRatio,targetRatio,settings,maxSide,onProcessed});
-    if(item.kind==='drawing') {
-      const treatment=automatic?{...edits,colorMode:'original'}:edits;
+    const finish=art=>preparePrintSurface(art,{ink:ink && !drawing,paddingRatio,targetRatio,settings,maxSide,
+      onProcessed:result=>onProcessed?.({...result,ink})});
+    if(drawing) {
+      const render=drawingRenderer(settings);
       const full = rect.x===item.crop.x && rect.y===item.crop.y && rect.w===item.crop.w && rect.h===item.crop.h;
-      if(full)return finish(drawInk(image,item.region,treatment,{maxSide:limit,trim:false}));
+      if(full)return finish(render(image,item.region,edits,{maxSide:limit,trim:false}));
       const sub={x:(rect.x-item.crop.x)/item.crop.w,y:(rect.y-item.crop.y)/item.crop.h,w:rect.w/item.crop.w,h:rect.h/item.crop.h};
       normalizedRegion(sub);
-      const art=drawInk(image,item.region,treatment,{maxSide:limit/Math.max(sub.w,sub.h),trim:false});
+      const art=render(image,item.region,edits,{maxSide:limit/Math.max(sub.w,sub.h),trim:false});
       try{return finish(sheetCanvas(art,0,sub,limit));}finally{releaseImage(art);}
     }
     return finish(sheetCanvas(image,item.angle,rect,limit,ink || !!targetRatio,panels));
@@ -198,7 +255,7 @@ export async function renderBookRegion(blob,item,rect,{maxSide=Infinity,printSid
 }
 export async function editBookSource(blob,item,settings) {
   if(item.kind==='drawing'){
-    const changed=await editDrawing({source:blob,region:item.region,edits:item.edits,title:item.name});
+    const changed=await editDrawing({source:blob,region:item.region,edits:item.edits,title:item.name,renderInk:drawingRenderer(settings)});
     return changed?drawingRecord(item,changed.region,changed.edits):null;
   }
   return withImage(blob,item.page??0,async image=>withPanelEdges(image,await editPanelSheet(item,{
@@ -208,7 +265,8 @@ export async function editBookSource(blob,item,settings) {
     dimensions: angle=>rotatedSize(image.width,image.height,angle),
   })));
 }
-export async function addBookDrawing(blob,item) {
-  const changed=await editDrawing({source:blob,region:{...wholePage,page:item.page??0},edits:{},add:true,title:item.name});
-  return changed?drawingRecord({...item,id:crypto.randomUUID(),layout:'auto',coverOnly:false,excluded:false,panelsEdited:false,name:item.name+' · drawing'},changed.region,changed.edits):null;
+export async function addBookDrawing(blob,item,settings,name) {
+  const changed=await editDrawing({source:blob,region:{...wholePage,page:item.page??0},edits:{colorMode:'auto'},
+    add:true,title:name,renderInk:drawingRenderer(settings)});
+  return changed?drawingRecord({...item,id:crypto.randomUUID(),layout:'auto',coverOnly:false,excluded:false,panelsEdited:false,name},changed.region,changed.edits):null;
 }

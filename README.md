@@ -9,7 +9,19 @@ Double-click **run.command** on macOS, or run `./run.sh`. First launch needs uv 
 Use the buttons in the green bar to move between **Comic Maker**, **Card Maker** and **Book Maker**. The pressed button shows the active tool. Each panel keeps its work when you switch. Card and book drafts live in this browser. The launcher tries to reuse the last local port. Save a project with the original assets before changing browsers, clearing site data or moving computers.
 
 - **Card Maker** scans a folder or individual sheets and queues each drawing as a card. Review the details, paint the artwork or adjust placement, then choose **Keep & next**. Save a `.goosklerf` project or export print PNGs and a deck ZIP. **Try sample card** opens the editable Autonomous Apple.
-- **Book Maker** takes comic scans, print strips, drawings and essays. Choose a trim size, arrange pages, edit panels and set up the cover. Use **Project** to save a `.gsbook` file. **Export PDF** produces the interior and wrap cover separately.
+- **Book Maker** combines comics, drawings and essays into a book. New books start at **Digest (zine)**, 9 × 6 inches in landscape. To resize an existing book, choose **Book → Trim preset**.
+
+### Make a zine
+
+1. Use **Add drawings** to treat each detected frame as a separate drawing. **Reshuffle art** can move those drawings independently. Use **Add comics** to keep a strip’s panels together when shuffling.
+2. Select a drawing in **Sources**. **Highlight** outlines it on the page, **Drawing only** isolates it, and **Print preview** shows the page without the outline. Click the red **×** to remove a drawing from the book. **Undo delete** restores it. The original scan stays intact.
+3. Scanned drawings print in black ink by default. To keep color on one drawing, select **Page → Drawing color → Original colors**.
+4. Choose **Download PDF → Download full PDF** for the front cover, all inside pages and back cover in one file. For separate pages and a wrap cover, expand **Separate files for a print shop**.
+5. Choose **Project → Save project to Downloads** to keep editing. Open the `.gsbook` with **Project → Open project**. It includes the original scans, edits, page order, essays and custom font.
+
+Book Maker saves both file types in **Downloads**. The status bar shows the saved path and **Open Downloads**. If the app can’t confirm a save, check Downloads first, then use the browser download link if the file is missing.
+
+**Returning to a draft?** Use **Project → Reconnect source folder** to restore access to the original scans. If an earlier import grouped multiple panels together or counted a scanner streak as a drawing, select a drawing and choose **Find drawings again on this sheet**. Confirming replaces that sheet’s selections and resets their edits and placement. Use **Undo rescan** to restore them before making another edit.
 
 ## Daily use
 
@@ -213,7 +225,9 @@ GUI and CLI share the same processing service. CLI runs create new numbered fold
 
 Run `./verify.sh` for processing, metadata, recovery, HTTP, CLI, and shutdown checks. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_edges.py` with Chrome to check filters, Art Bot editing, the panel editor and downloads. See `VERIFICATION.md` for the executed checks and visual inspection record.
 
-The detector targets mostly rectangular bordered comics. Use one image per comic; split animated images and multi-page TIFFs before import. PDF and PSD inputs are not supported.
+For Book Maker, run `node --test tests/book_detection.mjs` to check drawing detection and shuffling. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_book_selection.py` with Chrome to check drawing controls, ink processing, project recovery and download fallback. To run the same checks in WebKit, install it once with `uv run --locked --with playwright python -m playwright install webkit` and append `--webkit` to the browser test command.
+
+Comic Maker’s detector targets mostly rectangular bordered comics. Use one image per comic and split animated images and multi-page TIFFs before import. PDF and PSD inputs are not supported.
 
 ### Border detection and existing exports (0.2.1)
 
