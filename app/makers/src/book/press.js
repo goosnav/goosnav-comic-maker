@@ -30,7 +30,11 @@ export function coverGeometry(input={},pageCount=0) {
   const spine=manual?s.spineOverride:estimatedSpine;
   return {width:2*s.width+spine+2*s.bleed,height:s.height+2*s.bleed,spine,estimatedSpine,bleed:s.bleed};
 }
-const white='#ffffff', black='#191714';
+const white='#ffffff', black='#000000';
+function pdfColor(color,stroke=false) {
+  if(color===black || color===white)return (color===black?'0':'1')+(stroke?' G':' g');
+  return rgb(color)+(stroke?' RG':' rg');
+}
 const rule=(x,y,w,h,color,weight=.009)=>({kind:'rule',x,y,w,h,color,weight});
 const text=(value,box,style)=>({kind:'text',value:String(value??''),box,...style});
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
@@ -307,7 +311,7 @@ async function printPage(pdf,spec,s,options,view=spec) {
   // The full book uses a trim-size window on each side of the cover. Keep
   // artwork and paint in wrap coordinates, but emit only this side's text.
   const commands=['q 72 0 0 -72 '+n(-(view.x??0)*72)+' '+n((view.height+(view.y??0))*72)+' cm',
-    rgb(spec.background)+' rg 0 0 '+n(spec.width)+' '+n(spec.height)+' re f'];
+    pdfColor(spec.background)+' 0 0 '+n(spec.width)+' '+n(spec.height)+' re f'];
   async function drawImage(image,box) {
     const name='Im'+(Object.keys(images).length+1);
     images[name]=await embedCanvas(pdf,image,spec.background,options.signal);
@@ -320,7 +324,7 @@ async function printPage(pdf,spec,s,options,view=spec) {
       try {await drawImage(image,op);}
       finally {image.width=image.height=1;}
     } else if (op.kind==='rule') {
-      commands.push(rgb(op.color)+' RG '+n(op.weight)+' w '+[op.x,op.y,op.w,op.h].map(n).join(' ')+' re S');
+      commands.push(pdfColor(op.color,true)+' '+n(op.weight)+' w '+[op.x,op.y,op.w,op.h].map(n).join(' ')+' re S');
     } else if (op.kind==='text') {
       for (const line of await typeset(op,s,options)) {
         if (!line.line) continue;
@@ -336,7 +340,7 @@ async function printPage(pdf,spec,s,options,view=spec) {
         }
         fonts[font.name]=font.id;
         commands.push('/Span << /ActualText <FEFF'+utf16(line.line)+'> >> BDC',
-          rgb(line.color)+' rg BT '+(fallback?'3 Tr ':'')+'/'+font.name+' '+n(line.size/72)+' Tf 1 0 0 -1 '+n(line.x)+' '+n(line.y)+' Tm <'+font.hex+'> Tj ET',
+          pdfColor(line.color)+' BT '+(fallback?'3 Tr ':'')+'/'+font.name+' '+n(line.size/72)+' Tf 1 0 0 -1 '+n(line.x)+' '+n(line.y)+' Tm <'+font.hex+'> Tj ET',
           'EMC Q');
       }
     }
@@ -344,7 +348,7 @@ async function printPage(pdf,spec,s,options,view=spec) {
   // Retain round pen marks as PDF paths, at the same page-relative positions
   // as the proof. Existing type remains searchable and scans keep their density.
   for (const {color,size,points} of options.pageInk?.[spec.id] || []) {
-    commands.push('1 J 1 j '+rgb(color)+' RG '+n(size*Math.min(spec.width,spec.height))+' w');
+    commands.push('1 J 1 j '+pdfColor(color,true)+' '+n(size*Math.min(spec.width,spec.height))+' w');
     const point=([x,y])=>n(x*spec.width)+' '+n(y*spec.height);
     commands.push(point(points[0])+' m');
     if(points.length===1)commands.push(point(points[0])+' l');

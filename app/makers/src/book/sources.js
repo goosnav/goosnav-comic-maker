@@ -215,7 +215,7 @@ function drawingInk(edits,settings) {
 
 function prepareDrawing(ctx) {
   const raster=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
-  processPrintInk(raster,{transparentPaper:true,monochrome:true});
+  processPrintInk(raster,{transparentPaper:true});
   ctx.putImageData(raster,0,0);
 }
 
@@ -253,13 +253,13 @@ export async function renderBookRegion(blob,item,rect,{maxSide=Infinity,printSid
     return finish(sheetCanvas(image,item.angle,rect,limit,ink || !!targetRatio,panels));
   });
 }
-export async function editBookSource(blob,item,settings) {
+export async function editBookSource(blob,item,settings,selectedPanel) {
   if(item.kind==='drawing'){
     const changed=await editDrawing({source:blob,region:item.region,edits:item.edits,title:item.name,renderInk:drawingRenderer(settings)});
     return changed?drawingRecord(item,changed.region,changed.edits):null;
   }
   return withImage(blob,item.page??0,async image=>withPanelEdges(image,await editPanelSheet(item,{
-    fullScan:usesFullScan(item,settings),
+    fullScan:usesFullScan(item,settings),selectedPanel,
     preview: angle=>sheetCanvas(image,angle,wholePage,1150),
     detect: (angle,method)=>comicRecord(image,item,angle,method),
     dimensions: angle=>rotatedSize(image.width,image.height,angle),

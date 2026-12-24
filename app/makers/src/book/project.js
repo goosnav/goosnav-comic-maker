@@ -66,6 +66,14 @@ export function validateBook(book) {
     requireValue(item.panelSpacing===undefined || Object.hasOwn(spacingMethods,item.panelSpacing),'Unknown panel spacing.');
     requireValue(item.finish===undefined || ['book','original','ink'].includes(item.finish),'Unknown artwork finish.');
     requireValue(item.detection===undefined || ['frames','gaps','review'].includes(item.detection),'Unknown panel detection method.');
+    if (item.pagePanelCounts!==undefined) {
+      const counts=item.pagePanelCounts;
+      requireValue(item.kind==='comic' && Array.isArray(counts) && counts.length>=2 &&
+        ['spread','two-pages','four-pages','per-panel'].includes(item.layout) &&
+        (item.layout!=='spread' || counts.length===2) &&
+        counts.every(n=>Number.isSafeInteger(n) && n>0) &&
+        counts.reduce((a,b)=>a+b,0)===item.panels.length,'Invalid comic page breaks.');
+    }
     for (const key of ['rawWidth','rawHeight','dpi']) requireValue(Number.isFinite(item[key]) && item[key]>0, 'Invalid source scan geometry.');
     if (item.kind==='drawing') { requireValue(item.region,'Missing drawing selection.'); normalizedRegion(item.region); }
     normalizedRegion(item.crop);

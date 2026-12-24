@@ -2,7 +2,6 @@
 // paper brightness from the narrower pencil strokes. Use continuous coverage
 // at the edges so angled strokes and small lettering stay smooth.
 const gray = (r,g,b) => (77*r + 150*g + 29*b + 128) >> 8;
-const chroma = (r,g,b) => Math.max(r,g,b) - Math.min(r,g,b);
 
 function percentile(histogram,count,share,start=0) {
   let rank = count*share;
@@ -13,10 +12,9 @@ function percentile(histogram,count,share,start=0) {
   return 255;
 }
 
-// Bounded sampling, even for full 600 dpi scans. Pale, neutral stock is
-// measured independently in each tile. Dark fills and fully transparent
-// pixels cannot bias the paper estimate.
-function measure({width,height,data},monochrome) {
+// Measure the stock in each tile, including tinted or yellowed paper.
+// Dark fills and fully transparent pixels cannot bias the paper estimate.
+function measure({width,height,data}) {
   const step = Math.max(12,Math.ceil(Math.max(width,height)/96));
   const cols = Math.ceil(width/step), rows = Math.ceil(height/step);
   const stride = Math.max(1,Math.floor(step/16));
@@ -29,7 +27,7 @@ function measure({width,height,data},monochrome) {
     const endX = Math.min(width,(col+1)*step), endY = Math.min(height,(row+1)*step);
     for (let y=row*step; y<endY; y+=stride) for (let x=col*step; x<endX; x+=stride) {
       const i = (y*width+x)*4, r = data[i], g = data[i+1], b = data[i+2];
-      if (data[i+3]<224 || (!monochrome && chroma(r,g,b)>20)) continue;
+      if (data[i+3]<224) continue;
       const value = gray(r,g,b);
       tile[value]++;
       if (value>=170) { count++; page[value]++; lights++; }
@@ -50,9 +48,11 @@ function measure({width,height,data},monochrome) {
   return {step,cols,rows,paper,black};
 }
 
-export function processPrintInk(raster,{transparentPaper=false,monochrome=false}={}) {
+// Apply only to scans selected for black ink. Original-color sources bypass
+// this pass, and the editor replays brush and fill colors afterwards.
+export function processPrintInk(raster,{transparentPaper=false}={}) {
   const {width,height,data} = raster;
-  const {step,cols,rows,paper,black} = measure(raster,monochrome);
+  const {step,cols,rows,paper,black} = measure(raster);
   const line = new Float32Array(cols);
   // Three scanlines hold the horizontal pass of a separable 3x3 Gaussian.
   // Read the next untouched row before writing over the current one.
@@ -81,7 +81,7 @@ export function processPrintInk(raster,{transparentPaper=false,monochrome=false}
     }
     for (let x=0,i=y*width*4; x<width; x++,i+=4) {
       const r = data[i], g = data[i+1], b = data[i+2], alpha = data[i+3];
-      if (!alpha || (!monochrome && chroma(r,g,b)>20)) continue;
+      if (!alpha) continue;
       const gx = Math.max(0,(x+.5)/step-.5), col = Math.floor(gx);
       const white = line[col] + (line[Math.min(cols-1,col+1)]-line[col])*(gx-col);
       const value = gray(r,g,b);

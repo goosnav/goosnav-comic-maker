@@ -6,7 +6,7 @@ const number = (key, caption, attrs = '') => input(key,caption,`type="number" st
 const text = (key, caption, rows) => `<label><span>${caption}</span><textarea data-setting="${key}" rows="${rows}"></textarea></label>`;
 const toggle = (key,caption) => `<label class="bk-check"><input type="checkbox" data-setting="${key}">${caption}</label>`;
 const processing = attr=>`
-  <label class="bk-check"><input type="checkbox" data-${attr}="processInk">Sharpen scans and turn drawings into black ink</label>
+  <label class="bk-check"><input type="checkbox" data-${attr}="processInk">Print scans in black ink</label>
   <label class="bk-check"><input type="checkbox" data-${attr}="normalizeFrames">Normalize frame widths</label>
   <details class="bk-frames" hidden>
     <summary>Frame width <span></span></summary>
@@ -70,7 +70,7 @@ export function buildBookView(root, fonts) {
         <div class="bk-arrange"><button data-act="undoDrawing" hidden>Undo delete</button><button data-act="review" hidden></button><button data-act="shuffle" title="Change comic order and drawing pairings">Reshuffle art</button><button data-act="undoShuffle" hidden>Undo shuffle</button><button data-act="undoEssay" hidden>Undo essay change</button></div>
       </aside>
       <section class="bk-proof" aria-label="Book proof"><header class="fw-heading"><h3 data-part="proofTitle"></h3><span data-part="dimensions"></span></header>
-        <div class="bk-switch production-editions bk-drawing-view" role="group" aria-label="Drawing view" data-part="drawingView" hidden>
+        <div class="bk-switch production-editions bk-drawing-view" role="group" aria-label="Artwork view" data-part="drawingView" hidden>
           <button data-view="highlight" aria-pressed="true">Highlight</button>
           <button data-view="isolate" aria-pressed="false">Drawing only</button>
           <button data-view="print" aria-pressed="false">Print preview</button>
@@ -91,6 +91,12 @@ export function buildBookView(root, fonts) {
           </div>
           <div data-section="art">
             <label><span>Artwork</span><select data-part="item"></select></label>
+            <label hidden><span>Panel on this page</span><select data-part="panel"></select></label>
+            <button class="bk-remove-art" data-act="removeArt" hidden>Delete selected artwork</button>
+            <label hidden><span>Comic color</span><select data-part="comicColor">
+              <option value="book">Use book setting</option><option value="ink">Black ink</option>
+              <option value="original">Original colors</option>
+            </select></label>
             <label><span>Drawing color</span><select data-part="drawingColor">
               <option value="auto">Use book setting</option><option value="ink">Black ink</option>
               <option value="original">Original colors</option><option value="color-paper">Color without paper</option>

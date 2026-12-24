@@ -63,6 +63,12 @@ def selection_checks(book, work):
     book.locator('[data-part=item]').select_option(second_id)
     expect(marker).to_have_attribute('style', second)
     expect(book.locator('.bk-mini .bk-highlight')).to_have_count(0)
+    book.locator('[data-act=removeArt]').click()
+    expect(book.locator('[data-part=item] option')).to_have_count(1)
+    expect(book.locator('[data-part=item]')).to_have_value(first_id)
+    book.locator('[data-act=undoDrawing]').click()
+    expect(book.locator('[data-part=item]')).to_have_value(second_id)
+    expect(marker).to_have_attribute('style', second)
 
     book.locator('[data-tab=cover]').click()
     cover = book.locator('[data-setting=coverArtId]')
@@ -261,6 +267,121 @@ def project_checks(page, work):
         fallback.get_by_role('button', name='Close', exact=True).click()
 
 
+def page_checks(page, work):
+    """Delete a panel and a page, restore, save, reopen, and check actual folios."""
+    import re
+    import zlib
+
+    source = work / 'three panels with a long descriptive name on graph paper.png'
+    sheet = Image.new('RGB', (1200, 800), (247, 226, 186))
+    pen = ImageDraw.Draw(sheet)
+    for x in (60, 430, 800):
+        pen.rectangle((x, 220, x+340, 560), outline='black', width=6)
+        pen.ellipse((x+60, 280, x+210, 470), outline='black', width=5)
+    sheet.save(source)
+    page.locator('[data-act=begin]').click()
+    def button(name):
+        return page.locator(f'[data-act={name}]:visible').first
+    def trash(n):
+        return page.get_by_role('button', name=f'Delete page {n}', exact=True)
+    button('comics').click()
+    page.locator('[data-input=files]').set_input_files(source)
+    rail = page.locator('[data-page-id]')
+    expect(rail).to_have_count(3)
+    expect(page.locator('[data-part=panel] option')).to_have_count(3)
+    proof = page.locator('[data-part=paper] canvas')
+    def paper_color():
+        expect(proof).to_be_visible()
+        return proof.evaluate("""c=>{
+          const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+          let count=0;
+          for(let i=0;i<pixels.length;i+=4)if(pixels[i]-pixels[i+2]>35)count++;
+          return count;
+        }""")
+    assert paper_color() == 0
+    color = page.locator('[data-part=comicColor]')
+    color.select_option('original')
+    assert paper_color() > 5000
+    color.select_option('book')
+    assert paper_color() == 0
+    panel = page.locator('[data-part=panel]')
+    box = proof.bounding_box()
+    proof.click(position={'x':box['width']*.8, 'y':box['height']*.5})
+    expect(panel).to_have_value('2')
+    expect(button('removeArt')).to_have_text('Delete panel 3')
+    button('edit').click()
+    expect(page.locator('.book-source-dialog [data-list]')).to_have_value('2')
+    page.locator('.book-source-dialog [data-cancel]').click()
+    panel.select_option('1')
+    button('removeArt').click()
+    expect(page.locator('[data-part=panel] option')).to_have_count(2)
+    expect(rail).to_have_count(3)
+    button('undoDrawing').press('Control+z')
+    expect(panel).to_have_value('1')
+    page.locator('[data-part=layout]').select_option('per-panel')
+    expect(rail).to_have_count(5)
+    trash(4).click()
+    expect(rail).to_have_count(4)
+    expect(rail.last).to_have_attribute('aria-current', 'true')
+    trash(1).press('Enter')
+    expect(rail).to_have_count(3)
+    expect(rail.first).to_contain_text('1 · Copyright')
+    button('undoDrawing').click()
+    expect(rail).to_have_count(4)
+    expect(rail.first).to_contain_text('Title page')
+    button('undoDrawing').click()
+    expect(rail).to_have_count(5)
+    trash(4).click()
+    trash(1).click()
+    page.locator('[data-tab=book]').click()
+    page.locator('[data-setting=numberStart]').fill('7')
+    page.locator('[data-setting=numberStart]').press('Tab')
+    button('project').click()
+    button('save').click()
+    status = page.locator('[data-part=status]')
+    expect(status).to_contain_text('Saved to ')
+    path = Path(status.inner_text().removeprefix('Saved to '))
+    button('project').click()
+    page.locator('[data-input=open]').set_input_files(path)
+    page.get_by_role('button', name='Replace book').click()
+    expect(status).to_contain_text('Opened')
+    expect(rail).to_have_count(3)
+    expect(page.locator('[data-setting=numberStart]')).to_have_value('7')
+    button('export').click()
+    button('full').click()
+    expect(status).to_contain_text('Saved to ', timeout=30000)
+    data = Path(status.inner_text().removeprefix('Saved to ')).read_bytes()
+    assert data.count(b'/MediaBox [0 0 648 432]') == 5
+    assert data.count(b'/Subtype /Image') == 2
+    assert data.count(b'/ColorSpace /DeviceGray') == 2
+    # Only the two surviving art pages print numbers. The copyright page counts.
+    printed = []
+    for stream in re.finditer(rb'<< /Filter /FlateDecode /Length (\d+) >>\nstream\n', data):
+        content = zlib.decompress(data[stream.end():stream.end()+int(stream[1])])
+        for label in re.findall(rb'/ActualText <FEFF([0-9A-Fa-f]+)>', content):
+            value = bytes.fromhex(label.decode()).decode('utf-16-be')
+            if value.isdigit():
+                printed.append(value)
+    assert printed == ['8','9'], printed
+    # A single intentional color late in the image must survive the
+    # grayscale encoder's fallback, including after its first block.
+    space = page.evaluate("""async () => {
+      const {embedCanvas}=await import('/makers/src/book/press-pdf.js');
+      const c=document.createElement('canvas');
+      c.width=64; c.height=128;
+      const ctx=c.getContext('2d');
+      ctx.fillStyle='red'; ctx.fillRect(63,127,1,1);
+      return embedCanvas({stream:dict=>dict},c,'#ffffff');
+    }""")
+    assert '/DeviceRGB' in space
+    assert page.locator('.bk-studio').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    for _ in range(3):
+        trash(1).click()
+    expect(rail).to_have_count(0)
+    button('undoDrawing').click()
+    expect(rail).to_have_count(1)
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory, socket.socket() as sock, sync_playwright() as playwright:
         work = Path(directory)
@@ -291,6 +412,13 @@ def main():
             for width, height in [(1440, 900), (390, 844)]:
                 page = browser.new_page(viewport={'width': width, 'height': height})
                 errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(url)
+                page_checks(page, work)
+                assert not errors, errors
+                page.close()
+                print(f'Passed deletion and exported folios at {width} × {height}')
+                page = browser.new_page(viewport={'width': width, 'height': height})
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(url)
                 page.locator('[data-act=begin]').click()

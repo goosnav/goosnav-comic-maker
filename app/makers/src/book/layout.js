@@ -134,7 +134,7 @@ function gridRows(panels, columns) {
   return rows;
 }
 
-function arrangement(item, sheet, panelRows, s, layout, box, spacing) {
+function arrangement(item, sheet, panelRows, s, layout, box, spacing, column) {
   // A normalized line has a fixed physical width, even when a comic shrinks
   // to share a page. Allow for its clearance before scaling the source.
   const framePad = framePadding(item,s);
@@ -150,10 +150,18 @@ function arrangement(item, sheet, panelRows, s, layout, box, spacing) {
   });
   const down=spacing.down(rows);
   for(const [i,row] of rows.entries())row.after=down[i]??0;
-  const h = sum(rows, row => row.h+row.after)-2*spacing.included;
+  // A notes column beside a four-panel grid spans both rows. Reserve its
+  // width once and give it its own placement for selection and removal.
+  const side = column && {...column,w:column.crop.w*sheet.width,h:column.crop.h*sheet.height};
+  if (side) for (const row of rows) {
+    const sideGap=spacing.across([row.parts.at(-1),side])[0] ?? 0;
+    row.w+=side.w+Math.max(0,sideGap);
+    row.fixed+=2*framePad+spacing.fixedGap;
+  }
+  const h = Math.max(side?.h || 0,sum(rows, row => row.h+row.after))-2*spacing.included;
   const fixed = fixedSpace(rows.length);
   const scale = Math.max(0,Math.min(s.artScale,(box.h-fixed)/h,...rows.map(row=>(box.w-row.fixed)/row.w)));
-  return {item, layout, scale, rows, h, fixed, framePad, included:spacing.included, fixedGap:spacing.fixedGap,
+  return {item, layout, scale, rows, side, h, fixed, framePad, included:spacing.included, fixedGap:spacing.fixedGap,
     fillX:spacing.fill && rows.some(r=>r.parts.length>1),fillY:spacing.fill && rows.length>1};
 }
 
@@ -173,6 +181,9 @@ function sourceForm(item, s, box, subset) {
   if (!usesPanels(item,s)) return form([[{crop:sourceBounds(item,s),panelIndex:null}]],'intact');
   const panels = subset || orderedPanels(item);
   if (mode === 'stack' || mode === 'grid') return form(gridRows(panels,mode==='stack'?1:2),mode);
+  if (!subset && panels.length===5 && panels[4].crop.sideColumn) {
+    return arrangement(item,sheet,gridRows(panels.slice(0,4),2),s,'intact',box,spacing,panels[4]);
+  }
 
   // Even an intact strip is rebuilt from the individual frames. The union
   // rectangle can contain notes in gutters, missing corners and margins.
@@ -254,7 +265,7 @@ function positions(plan, box, gap) {
     const height=row.h+extraHeight;
     let x = wide?0:(box.w-row.w)/2;
     for (const {form,scale,w,h} of row.items) {
-      const {framePad,fixedGap,layout,item,fillX,fillY}=form;
+      const {framePad,fixedGap,layout,item,fillX,fillY,side}=form;
       const spacing=2*framePad+fixedGap;
       const rim=Math.max(0,framePad-form.included*scale);
       const width=fillX?w+(box.w-row.w)/wide:w;
@@ -263,7 +274,7 @@ function positions(plan, box, gap) {
       for (const line of form.rows) {
         const spare=width-(line.w*scale+line.fixed);
         const spread=fillX && line.parts.length>1;
-        const extraX=spread?spare/(line.parts.length-1):0;
+        const extraX=spread?spare/(line.parts.length-1+(side?1:0)):0;
         let left = x + (spread?0:spare/2) + rim;
         for (const c of line.parts) {
           places.push({itemId:item.id, panelIndex:c.panelIndex, crop:c.crop, layout,
@@ -273,6 +284,8 @@ function positions(plan, box, gap) {
         }
         top += (line.h+line.after)*scale + spacing + extraY;
       }
+      if(side)places.push({itemId:item.id,panelIndex:side.panelIndex,crop:side.crop,layout,framePad:rim,
+        x:x+width-rim-side.w*scale,y:y+(height-side.h*scale)/2,w:side.w*scale,h:side.h*scale,scale});
       x += width + gap;
     }
     y += height + gap;
@@ -344,6 +357,16 @@ function spreadForms(item, parts, s, box) {
 }
 
 function sequenceForms(item, parts, s, box) {
+  // After removing a panel, retain the exact page breaks of its siblings.
+  // A new placement choice or a manual panel edit clears these counts.
+  if (item.pagePanelCounts) {
+    let offset=0;
+    return item.pagePanelCounts.map(count=>{
+      const start=offset;
+      offset+=count;
+      return sourceForm(item,s,box,parts.slice(start,offset));
+    });
+  }
   // Zine Maker's consecutive, balanced slices never cut a panel or add
   // blank pages if fewer panels are available than the requested count.
   const count=Math.min(parts.length,item.layout==='two-pages'?2:item.layout==='four-pages'?4:parts.length);
@@ -355,7 +378,7 @@ function sequenceForms(item, parts, s, box) {
 // Try one page per original row when this grows all panels by at least
 // a quarter. Single strips stay whole.
 function readableRows(item, form, s, box) {
-  if((item.layout ?? 'auto')!=='auto' || form.scale>=s.artScale*.75 ||
+  if(form.side || (item.layout ?? 'auto')!=='auto' || form.scale>=s.artScale*.75 ||
     item.panels?.length<4 || !usesPanels(item,s))return null;
   const rows=sourceRows(orderedPanels(item));
   if(rows.length<2 || rows.length>4)return null;
@@ -373,7 +396,7 @@ function comicGroup(item, s, box, rows) {
   }
   const spread=item.layout==='spread';
   const id=(spread?'spread/':'sequence/')+encoded(item.id);
-  const forms=rows ?? (spread?spreadForms(item,parts,s,box):sequenceForms(item,parts,s,box));
+  const forms=rows ?? (spread && !item.pagePanelCounts?spreadForms(item,parts,s,box):sequenceForms(item,parts,s,box));
   // Keep lettering the same size throughout the group.
   const scale=Math.min(...forms.map(f=>f.scale));
   return {id,spread,pages:forms.map((f,i)=>({

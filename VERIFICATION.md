@@ -1,5 +1,28 @@
 # Verification
 
+## 2026-12-23 — Book Maker page deletion and black ink
+
+Reviewing a 44-page export uncovered two scans where yellow paper survived
+black ink processing. Three sheets had a tall sketch column beside four
+panels. Reimporting the embedded scans through the suite produced five
+selectable regions on one page per sheet. Deleting the column kept the
+four panels together. Undo restored the column. Chrome and Playwright
+WebKit each exported seven 9 × 6 inch pages and 15 grayscale images.
+In both PDFs the artwork stayed within the trim and the panels did
+not overlap. All private files stayed outside the repository.
+
+Chrome and Playwright WebKit passed `tests/browser_book_selection.py`
+at 1440 × 900 and 390 × 844. The test checks the page trash button, click
+selection, undo, color overrides, project reopening and PDF page numbers.
+It sets numbering to start at 7, verifies that the unnumbered copyright
+page counts, then reads 8 and 9 from the two remaining artwork pages.
+It also checks that one colored pixel keeps the image in color.
+
+All 21 cases in `node --test tests/book_*.mjs` passed. They cover detection,
+ink, layout, shared scans, cover selections, essay text, spreads and page
+paint. `./verify.sh` passed with 96 tests and 12 skips for the optional
+Art Bot checkout and private TIFFs.
+
 ## 2026-12-23 — Book Maker drawings and downloads
 
 Chrome and Playwright WebKit each found 31 drawings on the same six local

@@ -15,13 +15,18 @@ Use the buttons in the green bar to move between **Comic Maker**, **Card Maker**
 
 1. Use **Add drawings** to treat each detected frame as a separate drawing. **Reshuffle art** can move those drawings independently. Use **Add comics** to keep a strip’s panels together when shuffling.
 2. Select a drawing in **Sources**. **Highlight** outlines it on the page, **Drawing only** isolates it, and **Print preview** shows the page without the outline. Click the red **×** to remove a drawing from the book. **Undo delete** restores it. The original scan stays intact.
-3. Scanned drawings print in black ink by default. To keep color on one drawing, select **Page → Drawing color → Original colors**.
-4. Choose **Download PDF → Download full PDF** for the front cover, all inside pages and back cover in one file. For separate pages and a wrap cover, expand **Separate files for a print shop**.
-5. Choose **Project → Save project to Downloads** to keep editing. Open the `.gsbook` with **Project → Open project**. It includes the original scans, edits, page order, essays and custom font.
+3. In **Pages**, click the red trash can beside a thumbnail to delete that page. Book Maker updates the page numbers, left and right margins, and spine estimate. To delete just one panel or drawing, select it on the page in **Highlight** and use **Delete panel** or **Delete drawing** on the right. You can also select it from **Artwork** and **Panel on this page**.
+4. Scans print in black ink by default. Choose **Original colors** under **Page → Comic color** or **Drawing color** for an exception. Cover colors and painted marks keep their colors.
+5. Choose **Download PDF → Download full PDF** for the front cover, all inside pages and back cover in one file. For separate pages and a wrap cover, expand **Separate files for a print shop**.
+6. Choose **Project → Save project to Downloads** to keep editing. Open the `.gsbook` with **Project → Open project**. It includes the original scans, edits, page order, essays and custom font.
+
+**Undo delete** or **⌘Z / Ctrl+Z** restores consecutive deletions until your next edit. Removing a page leaves the original scan intact. Whole pieces are marked **Omitted** in **Sources**, where you can check **Include in book pages** to restore them. Removing a single panel changes the panel selection. Deleting an essay page removes the words on it and reflows the rest. Deleting an alignment blank lets the following pages change sides.
 
 Book Maker saves both file types in **Downloads**. The status bar shows the saved path and **Open Downloads**. If the app can’t confirm a save, check Downloads first, then use the browser download link if the file is missing.
 
-**Returning to a draft?** Use **Project → Reconnect source folder** to restore access to the original scans. If an earlier import grouped multiple panels together or counted a scanner streak as a drawing, select a drawing and choose **Find drawings again on this sheet**. Confirming replaces that sheet’s selections and resets their edits and placement. Use **Undo rescan** to restore them before making another edit.
+**Returning to a draft?** Use **Project → Reconnect source folder** to restore access to the original scans. For older comics, use **Book → Find panels again** to refresh automatic selections. Hand-edited panels stay as you set them. If a scan has a four-panel grid and a tall right column, check **Panel 5** for side notes and delete it if you only want the grid.
+
+If an earlier import grouped multiple panels together or counted a scanner streak as a drawing, select a drawing and choose **Find drawings again on this sheet**. Confirming replaces that sheet’s selections and resets their edits and placement. Use **Undo rescan** to restore them before making another edit.
 
 ## Daily use
 
@@ -225,7 +230,7 @@ GUI and CLI share the same processing service. CLI runs create new numbered fold
 
 Run `./verify.sh` for processing, metadata, recovery, HTTP, CLI, and shutdown checks. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_edges.py` with Chrome to check filters, Art Bot editing, the panel editor and downloads. See `VERIFICATION.md` for the executed checks and visual inspection record.
 
-For Book Maker, run `node --test tests/book_detection.mjs` to check drawing detection and shuffling. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_book_selection.py` with Chrome to check drawing controls, ink processing, project recovery and download fallback. To run the same checks in WebKit, install it once with `uv run --locked --with playwright python -m playwright install webkit` and append `--webkit` to the browser test command.
+For Book Maker, run `node --test tests/book_*.mjs` to check drawing detection, ink, shuffling, deletion and page layout. Run `PYTHONPATH=app/src uv run --locked --with playwright python tests/browser_book_selection.py` with Chrome to check drawing controls, ink processing, project recovery and download fallback. To run the same checks in WebKit, install it once with `uv run --locked --with playwright python -m playwright install webkit` and append `--webkit` to the browser test command.
 
 Comic Maker’s detector targets mostly rectangular bordered comics. Use one image per comic and split animated images and multi-page TIFFs before import. PDF and PSD inputs are not supported.
 

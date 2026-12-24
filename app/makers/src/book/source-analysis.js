@@ -105,18 +105,63 @@ export function estimateCorrection(raster) {
   return Math.abs(angle)<.25?0:-Math.round(angle*10)/10;
 }
 
+// Graph-paper comic sheets can have a full-height column for rough notes.
+// The middle rule ends at that column, so the ordinary full-width shared
+// border test sees a single frame. Locate a candidate square grid, then
+// require all four frames before offering the column as a fifth selection.
+function gridWithSideColumn(ink,{width,data},box) {
+  const {x,y,w,h}=box;
+  if(w<120 || w<h*1.15 || w>h*1.8)return;
+  const peak=(origin,step,stride,length,from,to,minimum)=>{
+    let best,score=minimum*length;
+    for(let i=Math.floor(from);i<to;i++) {
+      let count=0;
+      for(let j=0,p=origin+i*step;j<length;j++,p+=stride)count+=ink[p];
+      if(count>score){score=count;best=i;}
+    }
+    return best;
+  };
+  const origin=y*width+x;
+  const divider=peak(origin,1,width,h,w*.60,w*.73,.32);
+  if(divider==null || peak(origin,1,width,h,w*.94,w,.3)==null)return;
+  const top=peak(origin,width,1,divider,0,h*.18,.7);
+  const bottom=peak(origin,width,1,divider,h*.82,h,.7);
+  if(top==null || bottom==null || Math.abs(bottom-top-divider)>divider*.10)return;
+  const pad=Math.max(2,Math.ceil(w*.005));
+  const first=Math.max(0,top-2*pad),last=Math.min(h,bottom+2*pad+1);
+  const grid={x,y:y+first,w:divider+pad+1,h:last-first};
+  const frames=sharedPanels(ink,width,grid);
+  if(frames.length!==4 || frames.some(b=>Math.abs(b.w-b.h)>b.w*.14 ||
+    !measurePanelEdges(ink,width,b)))return;
+  // An uninterrupted center rule means the last column is two panels.
+  const middle=frames[2].y-y;
+  if(peak(origin+divider,width,1,w-divider,middle-pad,middle+2*pad,.4)!=null)return;
+  // A notebook edge or punched margin can join the frame. Keep the old
+  // selection if tightening it would cut through lettering or other art.
+  let dark=0;
+  for(let row=0;row<h;row++) {
+    if(row>=first && row<last)continue;
+    for(let col=pad*3;col<w-pad*3;col++) {
+      const i=origin+row*width+col;
+      if(ink[i] && Math.min(data[4*i],data[4*i+1],data[4*i+2])<130 && ++dark>w*.05)return;
+    }
+  }
+  return [...frames,{x:x+divider-pad,y:grid.y,w:w-divider+pad,h:grid.h}];
+}
+
 export function analyseStraightSheet(raster) {
   const {width:w,height:h}=raster,ink=frameInk(raster);
   const result=findFrames(ink,w,h);
   if(!result.boxes.length)return analyseGaps(raster,ink);
   const boxes=result.boxes.flatMap(box=>sharedPanels(ink,w,box));
   if(boxes.length>40)return analyseGaps(raster,ink);
-  const panels=groupRows(boxes).flat().map(i=>{
-    const b=boxes[i];
-    return {x:b.x/w,y:b.y/h,w:b.w/w,h:b.h/h};
-  });
-  const warning=result.partial?'Check for missed panels. Some long outlines remain outside the selection.':'';
-  return {panels,crop:unionRects(panels),warning,detection:result.partial?'review':'frames'};
+  const grid=boxes.length===1 && gridWithSideColumn(ink,raster,boxes[0]);
+  const ordered=grid || groupRows(boxes).flat().map(i=>boxes[i]);
+  const panels=ordered.map(b=>({x:b.x/w,y:b.y/h,w:b.w/w,h:b.h/h}));
+  if(grid)panels[4].sideColumn=true;
+  const warning=grid?'Panel 5 contains the right column. Check it for notes before printing.':
+    result.partial?'Check for missed panels. Some long outlines remain outside the selection.':'';
+  return {panels,crop:unionRects(panels),warning,detection:warning?'review':'frames'};
 }
 
 // A saved or manually adjusted crop has its own geometry. Measure it in

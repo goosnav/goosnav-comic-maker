@@ -1,5 +1,6 @@
 import {createEssayEditor} from './essay-editor.js';
 import {essayGroupId, validateEssay} from './essay-layout.js';
+import {removeFromBook} from './remove.js';
 import {shuffleArt} from './shuffle.js';
 import {paginate, movePage, bookSettings, usesFullScan, sourceBounds} from './layout.js';
 import {BOOK_FONTS, loadBookFont, releaseBookFont, coverGeometry, renderBookPage, renderBookCover, exportFullBookPDF, exportBookPDF, exportCoverPDF, processBookArtwork} from './press.js';
@@ -37,8 +38,8 @@ export function mount(root, services = {}) {
   let action=null, revision=0, edits=0, saved=0, timer, write=Promise.resolve(), writeError='';
   let dragId=null, observer=null, artVersion=0, proofTicket=0, activePaint=null, painting=false, pendingProof=false;
   let letteringTimer, lastShuffle=null;
-  let drawingView='highlight';
-  const essayHistory=[], drawingHistory=[];
+  let drawingView='highlight', selectedPanel=null;
+  const essayHistory=[], removalHistory=[];
   const writeEssay=createEssayEditor(dialog('essay'),applyEssay,()=>saveJob(saveProject));
   const frameMeter=createFrameMeter();
   let measurement;
@@ -47,6 +48,10 @@ export function mount(root, services = {}) {
   const currentEssay = ()=>book.essays.find(essay=>essay.id===currentPage()?.essayId);
   const currentItem = ()=>book.items.find(i=>i.id===selectedItem);
   const onPage = ()=>currentPage()?.placements.some(p=>p.itemId===selectedItem);
+  const selectedPlacement = ()=>{
+    const places=currentPage()?.placements.filter(p=>p.itemId===selectedItem) || [];
+    return places.find(p=>p.panelIndex===selectedPanel) || places[0];
+  };
   const selectedDrawing = ()=>tab==='page' && currentItem()?.kind==='drawing';
   const detachedItem = ()=>tab==='page' && ((list==='sources' && !onPage()) ||
     (selectedDrawing() && drawingView==='isolate')) ? currentItem() : null;
@@ -77,9 +82,9 @@ export function mount(root, services = {}) {
   }
   function changed(preserve) {
     if(preserve!=='essay') {essayHistory.length=0;button('undoEssay').hidden=true;}
-    if(preserve!=='drawing')drawingHistory.length=0;
-    button('undoDrawing').hidden=!drawingHistory.length;
-    button('undoDrawing').textContent=drawingHistory.at(-1)?.rescan?'Undo rescan':'Undo delete';
+    if(preserve!=='drawing')removalHistory.length=0;
+    button('undoDrawing').hidden=!removalHistory.length;
+    button('undoDrawing').textContent=removalHistory.at(-1)?.rescan?'Undo rescan':'Undo delete';
     part('report').hidden=part('processSummary').hidden=true;
     button('process').textContent='Run processing';
     if(preserve!=='shuffle' && lastShuffle) {lastShuffle=null;button('undoShuffle').hidden=true;}
@@ -127,8 +132,7 @@ export function mount(root, services = {}) {
   // Keep the selection outside the canvas so it never reaches a print,
   // thumbnail, paint layer or captured image. Placements are in trim inches.
   function showPreview(target,canvas) {
-    const placement=selectedDrawing() && drawingView==='highlight' &&
-      currentPage()?.placements.find(p=>p.itemId===selectedItem);
+    const placement=tab==='page' && drawingView==='highlight' && selectedPlacement();
     if(placement) {
       const frame=document.createElement('div'),box=document.createElement('span');
       frame.className='bk-selected-page';
@@ -137,6 +141,12 @@ export function mount(root, services = {}) {
       const {x,y,w,h}=placement, {width,height}=book.settings;
       Object.assign(box.style,{left:100*x/width+'%',top:100*y/height+'%',width:100*w/width+'%',height:100*h/height+'%'});
       canvas.setAttribute('aria-label',nameFor(currentPage())+' · Highlighted '+currentItem().name);
+      if(target===part('paper'))canvas.onclick=event=>{
+        const rect=canvas.getBoundingClientRect();
+        const x=(event.clientX-rect.left)*width/rect.width,y=(event.clientY-rect.top)*height/rect.height;
+        const hit=currentPage()?.placements.find(p=>x>=p.x && x<=p.x+p.w && y>=p.y && y<=p.y+p.h);
+        if(hit)selectArtwork(hit.itemId,hit.panelIndex);
+      };
       frame.append(canvas,box);
       replaceProof(target,frame);
     } else {
@@ -215,7 +225,7 @@ export function mount(root, services = {}) {
     // while a large TIFF is decoding.
     const paper=part('paper');
     const id=tab==='cover'?'cover':detachedItem()?.id || selectedPage;
-    const key=artVersion+'/'+id+(selectedDrawing()?'/'+drawingView+'/'+selectedItem:'');
+    const key=artVersion+'/'+id+'/'+tab+'/'+drawingView;
     if(paper.dataset.proof!==key) {
       paper.dataset.proof=key;
       replaceProof(paper,messageNode('Preparing proof…'));
@@ -245,7 +255,7 @@ export function mount(root, services = {}) {
   function selectPage(page) {
     if(!page) return;
     const wasSources=list==='sources';
-    selectedPage=page.id;tab='page';list='pages';
+    selectedPage=page.id;selectedPanel=null;tab='page';list='pages';
     const ids=page.placements.map(p=>p.itemId);
     selectedItem=ids.includes(selectedItem)?selectedItem:ids[0] || null;
     if(wasSources)renderList();
@@ -259,7 +269,17 @@ export function mount(root, services = {}) {
       if(b.right>r.right)rail.scrollLeft+=b.right-r.right;
     }
   }
+  function selectArtwork(id,panel=null) {
+    selectedItem=id;selectedPanel=panel;
+    inspector();updateNavigation();
+    // Changing the selection on a finished page needs only a different outline.
+    const canvas=part('paper').querySelector('.bk-selected-page canvas');
+    if(canvas && drawingView==='highlight' && onPage())showPreview(part('paper'),canvas);
+    else requestProof();
+    if(list==='sources')part('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
   function selectSource(id) {
+    selectedPanel=null;
     selectedItem=id; const item=currentItem();if(!item) return;
     const page=currentPage()?.placements.some(p=>p.itemId===id)?currentPage():pages.find(p=>p.placements.some(place=>place.itemId===id));
     if(page) selectedPage=page.id;
@@ -354,9 +374,9 @@ export function mount(root, services = {}) {
     }
   }
   function replaceDrawings(item,removed,replacements=[]) {
-    if(drawingHistory.length===30)drawingHistory.shift();
+    if(removalHistory.length===30)removalHistory.shift();
     const {items,files,order,settings:{coverArtId}}=book;
-    drawingHistory.push({items,files,order,coverArtId,item,blob:blobs.get(item.fileId),rescan:!!replacements.length});
+    removalHistory.push({items,files,order,coverArtId,item,blob:blobs.get(item.fileId),rescan:!!replacements.length});
     const ids=new Set(removed.map(i=>i.id)),keys=new Set(removed.map(i=>encodeURIComponent(i.id)));
     book.items=items.flatMap(i=>i===item?replacements:ids.has(i.id)?[]:[i]);
     if(ids.has(coverArtId))book.settings.coverArtId=null;
@@ -407,8 +427,42 @@ export function mount(root, services = {}) {
     changed('drawing');rebuild({focusItem:found[0].id});
     status('Updated '+found.length+' drawings from '+name+'.');
   }
+  function elementName(placement) {
+    if(currentItem()?.kind==='drawing')return 'drawing';
+    return placement?.panelIndex==null?'artwork':'panel '+(placement.panelIndex+1);
+  }
+  async function removePageContent(page,placement=null) {
+    if(!page || action)return;
+    const label=placement ? elementName(placement) : 'page '+page.number;
+    let message;
+    if(page.kind==='essay')message='Delete the text on page '+page.number+'? The remaining essay will reflow.';
+    if(page.kind==='blank')message=pages[pages.indexOf(page)+1]?.kind==='essay' ?
+      'Delete this blank page and let the essay start on either side?' :
+      'Delete this blank page and let the next two pages print without facing each other?';
+    if(message && !await confirmAction(message,{title:'Delete page '+page.number+'?',accept:'Delete page'}))return;
+    try {
+      const next=removeFromBook(book,pages,page.id,placement);
+      if(removalHistory.length===30)removalHistory.shift();
+      removalHistory.push({book,page:page.id,itemId:placement?.itemId,panel:placement?.panelIndex,label});
+      book=next;tab='page';list='pages';selectedPage=page.id;selectedItem=selectedPanel=null;
+      if(drawingView==='isolate')drawingView='highlight';
+      changed('drawing');rebuild();
+      const active=part('list').querySelector('[aria-current=true]');
+      (active || button('undoDrawing')).focus();
+      active?.scrollIntoView({block:'nearest',inline:'nearest'});
+      status('Deleted '+label+'. '+pages.length+(pages.length===1?' page':' pages')+' remaining.');
+    } catch(error) {status(error.message);}
+  }
   function undoDrawing() {
-    const previous=drawingHistory.pop();if(!previous)return;
+    const previous=removalHistory.pop();if(!previous)return;
+    if(previous.book) {
+      book=previous.book;selectedPage=previous.page;selectedItem=previous.itemId;selectedPanel=previous.panel;
+      tab='page';list='pages';
+      changed('drawing');rebuild();
+      part('list').querySelector('[aria-current=true]')?.focus();
+      status('Restored '+previous.label+'.');
+      return;
+    }
     const {items,files,order,coverArtId,item,blob}=previous;
     Object.assign(book,{items,files,order});book.settings.coverArtId=coverArtId;
     if(blob)blobs.set(item.fileId,blob);
@@ -448,7 +502,16 @@ export function mount(root, services = {}) {
         b.append(name,kind);b.onclick=()=>selectSource(entry.id);
       }
       wrap.append(b);
-      if(list==='sources' && entry.kind==='drawing') {
+      if(list==='pages') {
+        wrap.className='bk-page-row';
+        const remove=document.createElement('button');
+        remove.className='bk-delete';
+        remove.title='Delete page '+entry.number;
+        remove.setAttribute('aria-label',remove.title);
+        remove.innerHTML='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h12M6 4V2h4v2M4 5l.5 9h7l.5-9M7 6v6M9 6v6"/></svg>';
+        remove.onclick=()=>removePageContent(entry);
+        wrap.append(remove);
+      } else if(entry.kind==='drawing') {
         wrap.className='bk-drawing-row';
         const remove=document.createElement('button');
         remove.className='bk-delete';remove.textContent='×';
@@ -481,8 +544,10 @@ export function mount(root, services = {}) {
     const useSource=list==='sources' && !!item;
     const art=useSource || page?.kind==='art';
     const geo=coverGeometry(s,pages.length);
+    if(drawingView==='isolate' && !selectedDrawing())drawingView='highlight';
     const separate=detachedItem();
-    part('drawingView').hidden=!selectedDrawing() || !onPage();
+    part('drawingView').hidden=tab!=='page' || !onPage();
+    $('[data-view=isolate]').hidden=!selectedDrawing();
     for(const el of all('[data-view]'))el.setAttribute('aria-pressed',String(el.dataset.view===drawingView));
     part('proofTitle').textContent=cover?'Wrap cover':separate?separate.name:nameFor(page);
     part('dimensions').textContent=cover?`${inches(geo.width)} × ${inches(geo.height)} in`:`${inches(s.width)} × ${inches(s.height)} in`;
@@ -525,6 +590,14 @@ export function mount(root, services = {}) {
       options(part('spacing'),[['','Book default ('+spacingMethods[s.panelSpacing]+')'],
         ['natural',spacingMethods.natural],['fill',spacingMethods.fill]],item.panelSpacing);
       const places=page?.placements.filter(p=>p.itemId===item.id) || [];
+      const placement=selectedPlacement();
+      selectedPanel=placement?.panelIndex ?? null;
+      part('panel').parentElement.hidden=places.length<2;
+      options(part('panel'),places.map(p=>[p.panelIndex,'Panel '+(p.panelIndex+1)+(p.crop.sideColumn?' · Right column':'')]),selectedPanel);
+      part('comicColor').parentElement.hidden=!comic;
+      part('comicColor').value=item.finish || 'book';
+      button('removeArt').hidden=!placement;
+      button('removeArt').textContent='Delete '+elementName(placement);
       const scale=places[0]?.scale;
       part('scale').textContent=(scale?'Printed at '+Math.round(scale*100)+'% of drawn size. ':'')+
         (!comic?'':full?'Full scan with margins. ':single?'Single crop. ':item.panels.length+' selected panel'+(item.panels.length===1?'':'s')+'. ')+
@@ -773,9 +846,12 @@ export function mount(root, services = {}) {
   async function editSource(add=false) {
     const item=currentItem();if(!item) return;
     const result=add?await addBookDrawing(sourceFor(item),item,book.settings,nextDrawingName(item)):
-      await editBookSource(sourceFor(item),item,book.settings);
+      await editBookSource(sourceFor(item),item,book.settings,selectedPanel);
     if(!result)return;
     const next={...item,...result,fileId:item.fileId};
+    // A fresh detection can produce a different set of panels, even when
+    // the number of frames happens to match the previous selection.
+    if(next.kind==='comic' && (!next.panelsEdited || next.panels.length!==item.panels.length))delete next.pagePanelCounts;
     if(add) book.items.splice(book.items.indexOf(item)+1,0,next);
     else book.items[book.items.indexOf(item)]=next;
     changed();rebuild({focusItem:next.id});
@@ -946,6 +1022,7 @@ export function mount(root, services = {}) {
   }
   const commands={
     essay:()=>writeEssay(null,book.settings),editEssay:()=>writeEssay(currentEssay(),book.settings),
+    removeArt:()=>removePageContent(currentPage(),selectedPlacement()),
     deleteEssay,undoEssay,undoDrawing,findDrawings:()=>job(findDrawings,{progress:true}),
     review:reviewSource,checkExport:reviewSource,redetect:()=>job(findPanels,{progress:true}),
     process:()=>job(processArtwork,{progress:true}),
@@ -1027,9 +1104,12 @@ export function mount(root, services = {}) {
     const choice=formats.find(([name])=>name===part('preset').value);
     if(choice)updateSettings({width:choice[1],height:choice[2]});
   };
-  part('item').onchange=e=>{
-    selectedItem=e.target.value;inspector();updateNavigation();requestProof();
-    if(list==='sources')part('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  part('item').onchange=e=>selectArtwork(e.target.value);
+  part('panel').onchange=e=>selectArtwork(selectedItem,Number(e.target.value));
+  part('comicColor').onchange=e=>{
+    const item=currentItem();if(item?.kind!=='comic')return;
+    item.finish=e.target.value;changed();rebuild({focusItem:item.id});
+    status('Comic color updated.');
   };
   part('capture').onchange=e=>{
     const item=currentItem();if(!item || item.kind!=='comic')return;
@@ -1043,7 +1123,7 @@ export function mount(root, services = {}) {
   };
   part('layout').onchange=e=>{
     const item=currentItem();if(!item)return;
-    item.layout=e.target.value;changed();rebuild({focusItem:item.id});
+    item.layout=e.target.value;delete item.pagePanelCounts;changed();rebuild({focusItem:item.id});
     status(currentPage()?.note || 'Page layout updated.');
   };
   part('spacing').onchange=e=>{
@@ -1059,10 +1139,10 @@ export function mount(root, services = {}) {
   };
   root.addEventListener('keydown',e=>{
     if(dialog('essay').open)return;
-    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !action && (essayHistory.length || drawingHistory.length) &&
+    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !action && (essayHistory.length || removalHistory.length) &&
       !e.target.closest('input,textarea,select,dialog,[contenteditable=true]')) {
       e.preventDefault();
-      if(drawingHistory.length)undoDrawing();else undoEssay();
+      if(removalHistory.length)undoDrawing();else undoEssay();
       return;
     }
     if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s' && !action) {

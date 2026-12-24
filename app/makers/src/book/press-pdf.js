@@ -119,25 +119,28 @@ async function pngStream(canvas) {
   }
   return {parts,space,bits,colors};
 }
-async function rgbStream(canvas,signal) {
+async function scanlineStream(canvas,signal,colors) {
   const {width,height}=canvas,ctx=canvas.getContext('2d');
   const parts=[],z=new Zlib({level:4},buf=>parts.push(new Blob([buf])));
   const rows=Math.max(1,Math.min(64,Math.floor(262144/width)));
   for (let y=0;y<height;y+=rows) {
     signal?.throwIfAborted();
     const h=Math.min(rows,height-y), src=ctx.getImageData(0,y,width,h).data;
-    const data=new Uint8Array((width*3+1)*h);
+    const data=new Uint8Array((width*colors+1)*h);
     let dest=0,p=0;
     for (let row=0;row<h;row++) {
       data[dest++]=1;
       for (let x=0;x<width;x++,p+=4) {
-        for (let channel=0;channel<3;channel++) data[dest++]=src[p+channel]-(x?src[p+channel-4]:0);
+        // Only use DeviceGray if every pixel is neutral. A single colored
+        // brush mark or a tinted cover needs the original RGB channels.
+        if(colors===1 && (src[p]!==src[p+1] || src[p]!==src[p+2]))return null;
+        for (let channel=0;channel<colors;channel++) data[dest++]=src[p+channel]-(x?src[p+channel-4]:0);
       }
     }
     z.push(data,y+h===height);
     if (y%(rows*8)===0) await pause();
   }
-  return {parts,space:'/DeviceRGB',bits:8,colors:3};
+  return {parts,space:colors===1?'/DeviceGray':'/DeviceRGB',bits:8,colors};
 }
 
 export async function embedCanvas(pdf,source,background,signal) {
@@ -148,7 +151,7 @@ export async function embedCanvas(pdf,source,background,signal) {
     if (!ctx) throw Error('This print image exceeds the available canvas memory.');
     ctx.fillStyle=background;ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(source,0,0);
-    const data=await pngStream(canvas) || await rgbStream(canvas,signal);
+    const data=await scanlineStream(canvas,signal,1) || await pngStream(canvas) || await scanlineStream(canvas,signal,3);
     return pdf.stream('/Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+' /ColorSpace '+data.space+' /BitsPerComponent '+data.bits+' /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors '+data.colors+' /BitsPerComponent '+data.bits+' /Columns '+canvas.width+' >>',data.parts);
   } finally {canvas.width=canvas.height=1;}
 }

@@ -9,7 +9,7 @@ const template=`
     <button data-turn="-90">Rotate left</button><button data-turn="90">Rotate right</button>
     <button data-detect>Detect panels</button><button data-gaps>Find gaps</button>
     <label>Sheet width (in) <input data-size type="number" min=".01" max="200" step=".01"></label>
-    <label>Finish <select data-ink><option value="book">Book default</option><option value="original">Original</option><option value="ink">Ink and sharpen</option></select></label>
+    <label>Finish <select data-ink><option value="book">Book default</option><option value="original">Original colors</option><option value="ink">Black ink</option></select></label>
   </div></details>
   <div class="bs-main"><aside><label>Reading order<select data-list size="9" aria-label="Panel reading order"></select></label>
     <div class="bs-actions"><button data-up>Earlier</button><button data-down>Later</button></div>
@@ -37,6 +37,7 @@ export function editPanelSheet(item,adapter) {
   const bounds=Array.from(dialog.querySelectorAll('[data-bound]'));
   const state=structuredClone(item);
   let selected=state.panels.length && state.capture!=='crop'?0:-1,adding=false,gesture=null,result=null;
+  if(selected>=0 && state.panels[adapter.selectedPanel])selected=adapter.selectedPanel;
   let image=adapter.preview(state.angle);
   const canvas=q('sheet'),ctx=canvas.getContext('2d'),list=q('list'),status=q('status');
   const compact=window.matchMedia('(max-width: 650px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse)');

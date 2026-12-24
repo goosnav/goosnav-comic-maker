@@ -136,10 +136,10 @@ export function layoutEssay(essay,settings,firstNumber,measure) {
     return {...block,...type,rows,inset};
   });
   const pages=[],groupId=essayGroupId(essay.id);
-  let page,top;
+  let page,top,section=0;
   function newPage() {
     const part=pages.length+1;
-    page={id:groupId+'/'+part,groupId,kind:'essay',essayId:essay.id,part,placements:[],lines:[],essayMargins:bounds};
+    page={id:groupId+'/'+part,groupId,kind:'essay',essayId:essay.id,part,section,placements:[],lines:[],essayMargins:bounds};
     pages.push(page);
     top=0;
   }
@@ -157,7 +157,7 @@ export function layoutEssay(essay,settings,firstNumber,measure) {
   }
   newPage();
   for (let i=0;i<blocks.length;) {
-    if (blocks[i].role==='break') {newPage();i++;continue;}
+    if (blocks[i].role==='break') {section++;newPage();i++;continue;}
     // A run of title/byline/subheads stays with at least the first two body
     // lines. An explicit break takes precedence over that keep.
     const heads=[];
