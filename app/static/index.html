@@ -29,6 +29,7 @@
 <div class="destination"><label for="export-mode">Export</label><select id="export-mode"><option value="full">Full — all exports and per-comic folders</option><option value="batch">Batch — collection folders only</option><option value="minimal">Minimal — carousels + filtered pages</option><option value="single">Selected folders</option></select>
   <div id="slide-effects">
     <button id="filters-open" aria-haspopup="dialog">Filters</button>
+    <label class="check"><input id="quick-ink" type="checkbox">Pencil to ink</label>
     <label class="check"><input id="quick-color" type="checkbox">Auto color<span id="quick-api" hidden> (OpenAI)</span></label>
     <label class="check"><input id="quick-grid" type="checkbox">Red Sun</label>
     <label class="check"><input id="quick-newsprint" type="checkbox">Newsprint</label>
@@ -73,7 +74,7 @@
 <iframe id="cards-panel" class="maker-frame" title="Card Maker" data-src="/makers/cards/" hidden></iframe>
 <iframe id="book-panel" class="maker-frame" title="Book Maker" data-src="/makers/book/" hidden></iframe>
 <dialog id="settings-dialog"><form id="settings-form"><div class="dialog-heading"><h2>Settings</h2><button type="button" data-close="settings-dialog" aria-label="Close settings">×</button></div>
-<div class="settings-grid"><section><h3>Scan cleanup</h3><label for="ink-strength">Ink strength <output id="ink-value">50</output></label><input id="ink-strength" type="range" min="0" max="100" value="50"><p class="hint">Higher values retain fainter pencil strokes.</p><label for="cleanup">Dust removal <output id="cleanup-value">20</output></label><input id="cleanup" type="range" min="0" max="100" value="20"><label for="master-scale">Print enlargement</label><select id="master-scale"><option value="1">Native resolution</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select><p class="hint">Native resolution retains all scan detail. Enlargement keeps the same print size.</p></section>
+<div class="settings-grid"><section><h3>Print</h3><label for="master-scale">Print enlargement</label><select id="master-scale"><option value="1">Native resolution</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select><p class="hint">Native resolution retains all scan detail. Enlargement keeps the same print size.</p></section>
 <section><h3>Files</h3><label for="pattern">Filename filter</label><input id="pattern" value="*" placeholder="*raw*"></section></div><div class="dialog-footer"><button type="submit" class="primary">Save settings</button></div></form></dialog>
 <dialog id="filters-dialog" aria-labelledby="filters-title">
   <form id="filters-form">
@@ -83,6 +84,25 @@
     </div>
     <div class="filter-layout">
       <div class="filter-controls">
+        <div id="ink-section">
+          <div class="ink-heading">
+            <label class="check"><input id="pencil-to-ink" type="checkbox" aria-describedby="ink-hint">Pencil to ink</label>
+            <span>All exports</span>
+          </div>
+          <p class="hint" id="ink-hint">Turn off to keep the original colors and shading.</p>
+          <fieldset id="ink-options">
+            <div class="grid-widths">
+              <div>
+                <label for="ink-strength">Ink strength <output id="ink-value" for="ink-strength"></output></label>
+                <input id="ink-strength" type="range" min="0" max="100" title="Raise to keep fainter pencil strokes">
+              </div>
+              <div>
+                <label class="check"><input id="dust-removal" type="checkbox">Dust removal <output id="cleanup-value" for="cleanup"></output></label>
+                <input id="cleanup" type="range" min="0" max="100" aria-label="Dust removal strength">
+              </div>
+            </div>
+          </fieldset>
+        </div>
         <div class="filter-endpoint">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 4h12l-6 9z"/></svg>
           Start <span id="order-help">Drag to reorder or use the arrows.</span>
@@ -92,8 +112,8 @@
             <label class="check"><input id="pixel-grid" type="checkbox">Red Sun<span id="bicubic" hidden> (bicubic)</span></label>
           </li>
           <li data-step="dither">
-            <label for="dither">Dithering</label>
-            <select id="dither"><option value="none">None</option><option value="ordered">Ordered</option><option value="floyd">Floyd–Steinberg</option></select>
+            <label class="check"><input id="dither-enabled" type="checkbox">Dithering</label>
+            <select id="dither" aria-label="Dithering method"><option value="none">None</option><option value="ordered">Ordered</option><option value="floyd">Floyd–Steinberg</option></select>
           </li>
           <li data-step="color">
             <label class="check"><input id="auto-color" type="checkbox">Auto color</label>
@@ -110,7 +130,17 @@
           </svg>
           Finish
         </div>
-        <p class="hint" id="filter-scope"></p>
+        <label id="effect-target">Apply effects to
+          <select id="filter-target">
+            <option value="slides">Stylized panels and summaries</option>
+            <option value="all">All exports</option>
+          </select>
+        </label>
+        <p class="hint" id="filter-scope" hidden>Effects above Auto color apply to all exports. Those below apply only to stylized panels and summaries.</p>
+        <fieldset id="dither-options">
+          <label for="dither-strength">Dither strength <output id="dither-value" for="dither-strength"></output></label>
+          <input id="dither-strength" type="range" min="0" max="100">
+        </fieldset>
         <section id="grid-section">
           <h3>Red Sun pixel grid</h3>
           <fieldset id="grid-options">
@@ -154,7 +184,7 @@
       </div>
       <section class="filter-proof" aria-label="Filter preview">
         <div class="filter-tools">
-          <select id="filter-view" aria-label="Preview slide"><option value="panel">First panel</option><option value="summary">Summary</option></select>
+          <select id="filter-view" aria-label="Preview"><option value="panel">First panel</option><option value="summary">Summary</option><option value="page">Whole page</option></select>
           <button id="filter-zoom" type="button" disabled>100%</button>
         </div>
         <div id="filter-window" tabindex="0" aria-label="Slide preview">

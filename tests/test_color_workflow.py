@@ -154,6 +154,25 @@ def test_approval_recovery_and_isolated_color_edit(tmp_path, monkeypatch):
         assert all(KEY.encode() not in path.read_bytes() for path in tmp_path.rglob('*') if path.is_file())
 
 
+def test_legacy_color_drafts_only_change_with_active_source_filters(tmp_path):
+    store = Store(tmp_path/'state')
+    output, source = tmp_path/'out', tmp_path/'scan.png'
+    legacy = {'auto_color': True, 'ink_strength': 63, 'cleanup': 17, 'dither': 'floyd'}
+
+    def draft(**changes):
+        settings = Settings(**{**legacy, **changes})
+        return coloring.Draft(store, output, source, settings).root
+
+    old_inputs = [63, 17, 'local', ['pixel_grid', 'dither'], 512, 'floyd']
+    old_key = json.dumps([str(output.resolve()), str(source.resolve()), old_inputs])
+    assert draft() == store.root/'colors'/sha256(old_key.encode()).hexdigest()
+    assert draft(pencil_to_ink=False) == draft(pencil_to_ink=False, cleanup=0, ink_strength=0)
+    assert draft(dust_removal=False) == draft(cleanup=0)
+    assert draft(dither_enabled=False) == draft(dither_strength=0) == draft(dither='none')
+    assert len({draft(), draft(pencil_to_ink=False), draft(dust_removal=False),
+                draft(dither_strength=45), draft(dither_enabled=False)}) == 5
+
+
 def test_reusing_export_folder_does_not_reuse_draft(tmp_path):
     store = Store(tmp_path/'data')
     values = Settings(auto_color=True)

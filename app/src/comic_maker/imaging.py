@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import cv2
 import numpy as np
-from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageCms
+from PIL import Image, ImageChops, ImageOps, ImageCms
 from .settings import Settings, atomic_bytes
 from .detector_base import Box
 from . import layout_base, newsprint, red_sun
@@ -81,6 +81,8 @@ def normalize(gray: np.ndarray) -> np.ndarray:
     return cv2.divide(gray, np.maximum(paper, 80), scale=255)
 
 def ink(rgb: Image.Image, settings: Settings) -> Image.Image:
+    if not settings.pencil_to_ink:
+        return rgb
     gray = np.asarray(rgb.convert('L'))
     if np.all((gray == 0) | (gray == 255)):
         return Image.fromarray(gray).convert('1', dither=Image.Dither.NONE)
@@ -90,7 +92,7 @@ def ink(rgb: Image.Image, settings: Settings) -> Image.Image:
     threshold = np.clip(threshold + (settings.ink_strength-50)*0.65 + 8, 110, 247)
     binary = (norm <= threshold).astype(np.uint8)
     # Remove only isolated tiny components; broad median filters erase punctuation.
-    if settings.cleanup:
+    if settings.dust_removal and settings.cleanup:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, 8)
         cutoff = max(1, round(settings.cleanup / 20 * (rgb.width/6600)**2))
         keep = stats[:, cv2.CC_STAT_AREA] > cutoff
@@ -112,14 +114,14 @@ def resize_piece(piece, size, stylized=False):
     return piece.resize(size, Image.Resampling.NEAREST if stylized else Image.Resampling.LANCZOS)
 
 def filter_steps(settings, before=False):
-    """The source goes to Art Bot once. Remaining effects run on each slide."""
+    """Apply each effect once, either on the page or on stylized slides."""
     order = settings.filter_order
     if settings.auto_color:
         split = order.index('color')
         order = order[:split] if before else order[split + 1:]
-    elif before:
+    elif before != settings.filter_all:
         return []
-    enabled = {'pixel_grid': settings.pixel_grid, 'dither': settings.dither != 'none',
+    enabled = {'pixel_grid': settings.pixel_grid, 'dither': settings.dither_active,
                'newsprint': settings.newsprint}
     return [name for name in order if enabled.get(name)]
 
@@ -159,17 +161,16 @@ def _filter(image, steps, settings, grid_width):
         if step == 'pixel_grid':
             # A neighboring dither acts on the reduced values before thresholding.
             method = settings.dither if steps[i+1:i+2] == ['dither'] else 'none'
-            if settings.auto_color or image.mode == 'RGB':
-                image = red_sun.process(image, grid_width, method, bicubic=True)
-            else:
+            bicubic = settings.auto_color or image.mode == 'RGB'
+            if not bicubic and method == 'none':
                 image = red_sun.process(image, grid_width, method)
+            else:
+                image = red_sun.process(image, grid_width, method, bicubic=bicubic,
+                                        strength=settings.dither_strength)
         elif step == 'dither':
             if i and steps[i-1] == 'pixel_grid':
                 continue
-            if image.mode == '1':
-                # Give the screen some edge tones even on a cleaned binary scan.
-                image = image.convert('L').filter(ImageFilter.GaussianBlur(.75))
-            image = red_sun.quantize(image, settings.dither)
+            image = red_sun.screen(image, settings.dither, settings.dither_strength)
         elif step == 'newsprint':
             image = _paper(image, settings)
     return image
@@ -186,19 +187,25 @@ def before_color(clean, boxes, settings):
         width = round(width * clean.width / widest)
     return _filter_at_size(clean, filter_steps(settings, before=True), settings, width)
 
+def _color_page(settings):
+    return settings.auto_color or not settings.pencil_to_ink or (settings.filter_all and settings.newsprint)
+
 def _canvas(settings, stylized):
     # Grid reduction normally precedes composition. Paper must span the entire
     # sheet, so anything placed below it also runs on the composed slide.
     steps = filter_steps(settings) if stylized else []
     split = steps.index('newsprint') if 'newsprint' in steps else len(steps)
     early, late = steps[:split], steps[split:]
-    mode = 'RGB' if settings.auto_color else '1' if early else 'L'
+    # A partial screen contains gray pixels. Pasting those into a binary
+    # frame would apply another implicit round of dithering.
+    binary = early and not ('dither' in early and settings.dither_strength < 100)
+    mode = 'RGB' if _color_page(settings) else '1' if binary else 'L'
     frame = Image.new(mode, (settings.canvas_width, settings.canvas_width * 5 // 4), 'white')
     nearest = bool(early) or (stylized and 'pixel_grid' in filter_steps(settings, before=True))
     return frame, early, late, nearest
 
 def _piece(image, steps, settings, width):
-    if settings.auto_color:
+    if _color_page(settings):
         image = image if image.mode == 'RGB' else image.convert('RGB')
     elif not steps or image.mode == 'RGB':
         image = image.convert('L')
@@ -229,6 +236,6 @@ def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
     return _filter_at_size(frame, late, settings, settings.summary_grid_width), layout
 
 def thumbnail(img, edge=1400, pixelated=False):
-    thumb = img.copy().convert('RGB')
+    thumb = img.convert('RGB')
     thumb.thumbnail((edge,edge), Image.Resampling.NEAREST if pixelated else Image.Resampling.LANCZOS)
     return thumb

@@ -154,9 +154,12 @@ def prepare(source, settings):
     clean = imaging.ink(analysis.image, settings)
     return analysis, clean, dpi
 
+def _preview_key(source, sha, settings):
+    return fingerprint([sha, str(source), *settings.ink_recipe, COORDINATE_VERSION, __version__, 'shared-grid-1'])[:24]
+
 def preview(source, settings, store, overrides=None):
     sha = digest(source)
-    key = fingerprint([sha, str(source), settings.ink_strength, settings.cleanup, COORDINATE_VERSION, __version__, 'shared-grid-1'])[:24]
+    key = _preview_key(source, sha, settings)
     folder = store.root / 'previews' / key
     meta_path = folder / 'meta.json'
     meta = store.read(str(meta_path.relative_to(store.root)), {})
@@ -200,13 +203,25 @@ def preview_frame(meta, values):
         return Box(**meta['shared_frame'])
     return None
 
-def filter_preview(store, identifier, values, settings, summary=False):
+def _preview_page(folder, meta, settings):
+    # Reuse the straightened source while adjusting ink. No second detection
+    # or full-resolution cache entry for each tick of the slider.
+    if not settings.pencil_to_ink:
+        return Image.open(folder/'source.png')
+    if meta['id'] == _preview_key(meta['source'], meta['source_sha256'], settings):
+        return Image.open(folder/'page.png')
+    with Image.open(folder/'source.png') as source:
+        return imaging.ink(source, settings)
+
+def filter_preview(store, identifier, values, settings, summary=False, page=False):
     """Render only the requested slide, without a paid API call."""
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
     folder = store.root/'previews'/identifier
-    with Image.open(folder/'page.png') as clean:
+    with _preview_page(folder, meta, settings) as clean:
         image, status = coloring.proof(clean, meta['auto_boxes'], settings, folder)
+        if page:
+            return imaging.thumbnail(image, 2160), status
         if summary and (len(boxes) > 1 or 'stylized-summary' in export_phases(settings)):
             slide, _ = imaging.summary_canvas(image, boxes, settings, True, preview_frame(meta, values))
             return slide, status
@@ -223,7 +238,7 @@ def render_preview(store, identifier, values, settings, selected=0, draft=None):
     if not (folder/'summary.png').exists() or (settings.auto_color and not version):
         folder.mkdir(parents=True, exist_ok=True)
         original = store.root/'previews'/identifier
-        with Image.open(original/'page.png') as clean:
+        with _preview_page(original, meta, settings) as clean:
             if version:
                 if draft.meta['source'] != meta['source_sha256']:
                     raise ValueError('The source scan has changed. Import it as a new batch.')
@@ -506,7 +521,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     if caption is None and settings.caption_filenames:
         caption = allocate_captions(settings, 1)[0]
     stamp = stamp or time.strftime('%Y-%m-%d_%H%M')
-    check(); event('Cleaning scan')
+    check(); event('Cleaning scan' if settings.pencil_to_ink else 'Reading artwork')
     analysis, clean, dpi = prepare(source, settings)
     # Crop edits don't alter the strip sent to Art Bot or discard manual paint.
     original_boxes = analysis.boxes
@@ -531,13 +546,15 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         check(); event('Coloring with Art Bot')
         clean = draft.render(sha, clean, original_boxes, settings, api_key)
         check()
-    page_recipe = fingerprint([sha, settings.ink_strength, settings.cleanup, print_scale(settings), COORDINATE_VERSION, __version__])
+    elif settings.filter_all:
+        clean = imaging.before_color(clean, original_boxes, settings)
+    page_recipe = fingerprint([sha, *settings.ink_recipe, print_scale(settings), COORDINATE_VERSION, __version__])
     recipes = {'full-page': page_recipe,
                'comic-crop': fingerprint([page_recipe, boxes]),
-               'regular-carousel': fingerprint([sha, settings.ink_strength, settings.cleanup, boxes, settings.canvas_width, settings.layout, __version__, 'autoposter-1']),
-               'stylized-carousel': fingerprint([sha, settings.ink_strength, settings.cleanup, boxes, settings.canvas_width, settings.layout, settings.panel_grid_width, settings.summary_grid_width, __version__]
+               'regular-carousel': fingerprint([sha, *settings.ink_recipe, boxes, settings.canvas_width, settings.layout, __version__, 'autoposter-1']),
+               'stylized-carousel': fingerprint([sha, *settings.ink_recipe, boxes, settings.canvas_width, settings.layout, settings.panel_grid_width, settings.summary_grid_width, __version__]
                                                   + ['autoposter-1', settings.ad_folder if settings.ad_enabled else '', settings.lines_file])}
-    recipes['stylized-summary'] = fingerprint([sha, settings.ink_strength, settings.cleanup, boxes,
+    recipes['stylized-summary'] = fingerprint([sha, *settings.ink_recipe, boxes,
         settings.canvas_width, settings.layout, settings.summary_grid_width, __version__, 'summary-only-1'])
     for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
         recipes[phase] = fingerprint([recipes[phase], COORDINATE_VERSION])
@@ -547,8 +564,10 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     # Preserve the original recipes for existing runs. Only active controls
     # affect the rendered pixels and should trigger replacement of a carousel.
     effects = {}
-    if settings.dither != 'none':
+    if settings.dither_active:
         effects['dither'] = settings.dither
+        if settings.dither_strength != 100:
+            effects['dither_strength'] = settings.dither_strength
     if settings.filter_order != FILTER_ORDER:
         effects['order'] = settings.filter_order
     if settings.auto_color:
@@ -566,7 +585,12 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
             effects['paper_tone'] = settings.paper_tone
         if settings.saturation != 100:
             effects['saturation'] = settings.saturation
-    if effects:
+    page_steps = imaging.filter_steps(settings, before=True) if not settings.auto_color else []
+    if page_steps:
+        grid = settings.panel_grid_width if settings.pixel_grid else None
+        recipes = {phase: fingerprint([recipe, 'whole-page', page_steps, grid, effects])
+                   for phase, recipe in recipes.items()}
+    elif effects:
         for phase in ('stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], effects])
     # Invalidate only social stages whose ordering or summary pixels changed.

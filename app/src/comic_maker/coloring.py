@@ -88,11 +88,13 @@ class Draft:
         if job_id and run != job_id:
             raise ValueError('The original export folder was moved or replaced. Restore it before editing.')
         steps = imaging.filter_steps(settings, before=True)
-        inputs = [settings.ink_strength, settings.cleanup, settings.color_mode, steps]
+        inputs = [*settings.ink_recipe, settings.color_mode, steps]
         if 'pixel_grid' in steps:
             inputs.append(settings.panel_grid_width)
         if 'dither' in steps:
             inputs.append(settings.dither)
+            if settings.dither_strength != 100:
+                inputs.append(settings.dither_strength)
         if 'newsprint' in steps:
             inputs.extend([settings.newsprint_style, settings.paper_seed, settings.paper_tone,
                            settings.paper_grain, settings.color_bleed, settings.saturation])
@@ -161,6 +163,8 @@ class Draft:
 def proof(clean, boxes, settings, directory):
     """One replaceable local proof per scan. Never invoke the paid engine from a preview."""
     if not settings.auto_color:
+        if settings.filter_all:
+            clean = imaging.before_color(clean, boxes, settings)
         return clean, 'off'
     prepared = prepared_page(clean, boxes, settings)
     if settings.color_mode == 'api':

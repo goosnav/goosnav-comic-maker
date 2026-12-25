@@ -38,6 +38,14 @@ The main screen shows active processing and the most recent batch started there.
 
 Each batch creates a new numbered run. Failed comics do not stop the others. Estimated boundaries export with a **Needs review** flag. Refreshing the browser does not interrupt a batch; restarting the app resumes interrupted work. **Stop** takes effect between processing operations. **Retry unfinished** preserves completed stages whose output hashes still match.
 
+## Pencil scans and finished artwork
+
+Open **Filters** beside Export. **Pencil to ink** starts on and runs first on every export. Raise **Ink strength** to keep fainter strokes. Turn **Dust removal** off to keep isolated marks, or adjust its strength.
+
+For a finished comic, turn **Pencil to ink** off and leave **Auto color** off. This keeps the source colors and shading. Turn off **Red Sun** for smooth artwork. For a paper finish, enable **Newsprint** and adjust **Paper grain** and **Color bleed**. Set either to zero to remove it.
+
+With Auto color off, **Apply effects to** defaults to **Stylized panels and summaries**. Choose **All exports** to run the enabled effects once on the whole page before creating print files, crops and slides. Compare **Whole page**, **First panel** and **Summary** in the preview, then click **Save filters**.
+
 ## Auto color
 
 Auto color starts off. This checkout uses [Art Bot](https://github.com/goosnav/art-bot) as a pinned submodule. On another machine, clone Comic Maker with `--recurse-submodules` or run `git submodule update --init vendor/art-bot` before launching. The first color pass installs Art Bot’s separate locked environment with uv. Comic Maker’s usual black-and-white workflow works without the submodule.
@@ -102,7 +110,7 @@ The app retries temporary Drive errors. If an upload stops, use the same link ag
 ## Print and social quality
 
 - The processor straightens tilted scans using the top and bottom edges of panel frames before it detects panels or cleans the page. The editor and exports use the same full-resolution, straightened scan.
-- **Print:** cleaned full page and comic-only crop, each as lossless PNG and TIFF. Both retain the native dimensions of the page or crop before optional enlargement. Auto color exports RGB, and the default exports black and white. The crop encloses accepted panel boundaries with a small margin.
+- **Print** saves the full page and comic-only crop as lossless PNG and TIFF at their native dimensions before optional enlargement. The crop encloses accepted panel boundaries with a small margin.
 - **DPI:** preserve source DPI, or use 600 when missing. Optional integer print enlargement increases DPI proportionally, preserving physical print size. It enlarges existing pixels; it cannot reconstruct missing scan detail.
 - **Regular carousel:** one 2160 × 2700 slide per panel. Multi-panel comics also get a final summary. For a square two-by-two grid with shared borders, the summary uses a crop of the complete comic. Grids with gutters use the usual layout. High-quality resizing retains fine strokes.
 - **Stylized carousel** uses the choices in **Filters** beside Export. Select a scan first to preview the first panel or summary. Click the lettering to see it at 100%, then drag to inspect nearby lines. **Save filters** remembers your choices for future batches. Cancel discards the draft.
@@ -119,9 +127,9 @@ Use the **Newsprint** and **Red Sun** checkboxes beside **Filters** to switch ei
 
 The earlier Scanned newsprint texture combines blank areas of a [Library of Congress newspaper scan](https://tile.loc.gov/storage-services/service/sgp/sgpbatches/batch_dlc_delancey_ver02/data/sn84024350/print2436/1896102601/0390.pdf) with fibers from [ambientCG Paper 006](https://ambientcg.com/view?id=Paper006) ([CC0](https://docs.ambientcg.com/license/)).
 
-**Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. Dithering right after the grid acts on the reduced pixels. It can also run with the grid turned off, or after color to dither the palette. **None** keeps the original solid black lines. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels.
+**Red Sun pixel grid** is on by default and can be combined with Newsprint. The panel and summary widths start at 512 and 1024 pixels per panel. Leave either blank for native resolution. For a whole-page grid the widest panel sets the scale.
 
-With Auto color off, filters affect only the stylized social panels and summaries. Newsprint makes larger PNGs.
+**Dithering** starts off. **Ordered** uses a repeating dot pattern. **Floyd–Steinberg** distributes dots across neighboring pixels. Adjust **Dither strength** from 0% to 100% or uncheck **Dithering** to keep the method and strength for later. Dithering immediately after Red Sun acts on the reduced pixels. It also works independently and can dither a color palette.
 
 **Use captions as image filenames** draws one random line per comic for the selected image collections. For example, a line of “Happy Friday!” produces “Happy Friday!.png” in the summaries folder. The app removes unsafe filename characters, shortens long lines and uses distinct names before adding (2), (3) and so on. Flat social images include a slide number. Retries keep the same choice. Source scans and numbered carousel filenames stay unchanged.
 
@@ -133,7 +141,7 @@ With Auto color off, filters affect only the stylized social panels and summarie
 
 `all-social-carousels` holds a complete copy of every stylized folder (slides, ad, caption) so you can drag them all at once.
 
-**Settings** contains ink strength, dust removal, print enlargement and filename filtering.
+**Settings** contains print enlargement and filename filtering.
 
 Inputs are limited to 85 megapixels. Enlarged print outputs have a separate 200-megapixel limit. Oversized enlargement is rejected before a run starts. The supplied 6602 × 5088 scans support 2× print enlargement.
 
@@ -221,6 +229,8 @@ Set `COMIC_MAKER_DATA` for isolated work. The server binds to loopback and check
 ./run.sh batch "/path/to/scans" --out "/path/to/exports" --pattern '*raw*'
 ./run.sh batch "/path/to/scans" --out "/path/to/exports" --settings settings.json
 ```
+
+For a finished color page with only newsprint on every export, use `{"pencil_to_ink": false, "pixel_grid": false, "newsprint": true, "filter_all": true}`. Add `"dither": "floyd", "dither_strength": 50` for a half-strength screen.
 
 For local color, add `"auto_color": true` to the settings JSON. The default `filter_order` is `["pixel_grid", "dither", "color", "newsprint"]`. Set `"color_mode": "api"` to use the strip planner. Paid CLI requests require both `OPENAI_API_KEY` and an explicit `--allow-paid-color` for that batch. Without that flag the API mode can only replay a saved plan.
 

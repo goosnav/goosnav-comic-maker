@@ -13,7 +13,9 @@ Collection = Literal['all-full-size-pages', 'all-social-carousels', 'all-social-
 FILTER_ORDER = ['pixel_grid', 'dither', 'color', 'newsprint']
 
 class Settings(BaseModel):
+    pencil_to_ink: bool = True
     ink_strength: int = Field(50, ge=0, le=100)
+    dust_removal: bool = True
     cleanup: int = Field(20, ge=0, le=100)
     master_scale: int = Field(1, ge=1, le=4)
     canvas_width: Literal[2160] = 2160
@@ -21,7 +23,10 @@ class Settings(BaseModel):
     auto_color: bool = False
     color_mode: Literal['local', 'api'] = 'local'
     filter_order: list[str] = Field(default_factory=FILTER_ORDER.copy)
+    filter_all: bool = False
     dither: Literal['none', 'ordered', 'floyd'] = 'none'
+    dither_enabled: bool = True
+    dither_strength: int = Field(100, ge=0, le=100)
     newsprint: bool = False
     newsprint_style: Literal['sunday', 'fine', 'daily', 'stock', 'press', 'original'] = 'sunday'
     paper_tone: Literal['neutral', 'warm'] = 'neutral'
@@ -45,6 +50,17 @@ class Settings(BaseModel):
     caption_filenames: bool = False
     selected_outputs: list[Collection] | None = Field(None, min_length=1, max_length=6)
     single_output: Collection = 'all-full-size-pages'
+
+    @property
+    def ink_recipe(self):
+        # Keep the original pair for existing exports and editable color drafts.
+        if not self.pencil_to_ink:
+            return (None, None)
+        return (self.ink_strength, self.cleanup if self.dust_removal else 0)
+
+    @property
+    def dither_active(self):
+        return self.dither_enabled and self.dither != 'none' and self.dither_strength > 0
 
     @field_validator('filter_order')
     @classmethod

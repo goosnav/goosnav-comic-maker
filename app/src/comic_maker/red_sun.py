@@ -4,7 +4,7 @@ Keep the original monochrome Lanczos reduction and threshold by default.
 The bicubic treatment also handles color. The compositor performs enlargement.
 """
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 def otsu_threshold(gray):
     hist = gray.histogram()
@@ -25,7 +25,7 @@ def otsu_threshold(gray):
             best_variance, threshold = variance, i
     return threshold
 
-def process(image, grid_width=None, dither='none', *, bicubic=False):
+def process(image, grid_width=None, dither='none', *, bicubic=False, strength=100):
     # The original Red Sun treatment always works in monochrome. The bicubic
     # grid can also follow Art Bot or paper, so keep those pixels in color.
     if not bicubic or image.mode != 'RGB':
@@ -33,7 +33,22 @@ def process(image, grid_width=None, dither='none', *, bicubic=False):
     if grid_width and image.width > grid_width:
         size = (grid_width, max(1, round(image.height * grid_width / image.width)))
         image = image.resize(size, Image.Resampling.BICUBIC if bicubic else Image.Resampling.LANCZOS)
-    return quantize(image, dither)
+    return screen(image, dither, strength, grid=True)
+
+def screen(image, method, strength, *, grid=False):
+    if method == 'none' or not strength:
+        return quantize(image, 'none') if grid else image
+    # A standalone screen needs edge tones even on a cleaned binary scan.
+    source = image.convert('L').filter(ImageFilter.GaussianBlur(.75)) if image.mode == '1' else image
+    dots = quantize(source, method)
+    if strength == 100:
+        return dots
+    # Mix against the same grid with its normal threshold, or the unaltered
+    # source for a standalone screen. Leave RGB pigments in color.
+    base = quantize(image, 'none') if grid else image
+    if dots.mode == '1':
+        base, dots = base.convert('L'), dots.convert('L')
+    return Image.blend(base, dots, strength / 100)
 
 def quantize(image, dither):
     color = image.mode == 'RGB'

@@ -215,7 +215,8 @@ def create_app(store=None,token=None, *, book_downloads=None):
         settings = Settings.model_validate(body.get('settings', {}))
         data = BytesIO()
         with jobs.image_lock:
-            slide, status = pipeline.filter_preview(store, body['preview'], body['boxes'], settings, body.get('summary', False))
+            slide, status = pipeline.filter_preview(store, body['preview'], body['boxes'], settings,
+                                                    summary=body.get('summary', False), page=body.get('page', False))
             slide.save(data, format='PNG', compress_level=1)
         return Response(data.getvalue(), media_type='image/png', headers={'X-Color-Preview': status})
 

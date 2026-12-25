@@ -1,6 +1,7 @@
 'use strict';
 
 function showFilterSummary(values) {
+  $('quick-ink').checked = values.pencil_to_ink ?? true;
   $('quick-newsprint').checked = !!values.newsprint;
   $('quick-grid').checked = values.pixel_grid ?? true;
   $('quick-color').checked = !!values.auto_color;
@@ -76,7 +77,7 @@ function setupFilters() {
 
   const filters = setupFilterOrder($('filter-order'), update);
   const controls = $('slide-effects').querySelectorAll('input,button');
-  for (const [id, key] of [['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid'], ['quick-color', 'auto_color']]) {
+  for (const [id, key] of [['quick-ink', 'pencil_to_ink'], ['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid'], ['quick-color', 'auto_color']]) {
     $(id).onchange = act(async () => {
       const value = $(id).checked;
       controls.forEach(control => control.disabled = true);
@@ -98,13 +99,20 @@ function setupFilters() {
     // Moving the grid above Auto color can hide an unfinished summary width.
     const width = (id, saved) => $(id).validity.valid ? $(id).valueAsNumber || null : saved;
     return {
+      pencil_to_ink: $('pencil-to-ink').checked,
+      ink_strength: $('ink-strength').valueAsNumber,
+      dust_removal: $('dust-removal').checked,
+      cleanup: $('cleanup').valueAsNumber,
       auto_color: $('auto-color').checked,
       color_mode: $('color-mode').value,
       filter_order: filters.order(),
+      filter_all: $('filter-target').value === 'all',
       pixel_grid: $('pixel-grid').checked,
       panel_grid_width: width('panel-grid', state.settings.panel_grid_width),
       summary_grid_width: width('summary-grid', state.settings.summary_grid_width),
       dither: $('dither').value,
+      dither_enabled: $('dither-enabled').checked,
+      dither_strength: $('dither-strength').valueAsNumber,
       newsprint: $('newsprint').checked,
       newsprint_style: $('newsprint-style').value,
       paper_tone: $('paper-tone').value,
@@ -153,7 +161,8 @@ function setupFilters() {
       const response = await fetch('/api/preview/filter', {
         method:'POST',
         headers:{'Content-Type':'application/json', 'X-Session':token},
-        body:JSON.stringify({preview:s.meta.id, boxes:s.meta.boxes, settings:values, summary:view.value === 'summary'})
+        body:JSON.stringify({preview:s.meta.id, boxes:s.meta.boxes, settings:values,
+                            summary:view.value === 'summary', page:view.value === 'page'})
       });
       if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || 'Preview failed.');
       const blob = await response.blob();
@@ -188,14 +197,23 @@ function setupFilters() {
   }
 
   function update() {
+    const ink = $('pencil-to-ink').checked;
     const color = $('auto-color').checked;
     const order = filters.order();
-    const preGrid = color && order.indexOf('pixel_grid') < order.indexOf('color');
+    const onPage = step => color ? order.indexOf(step) < order.indexOf('color') : $('filter-target').value === 'all';
+    const preGrid = onPage('pixel_grid');
+    $('ink-hint').textContent = ink ? 'Turn off to keep the original colors and shading.'
+      : color ? 'Art Bot will recolor the original artwork.' : 'Keeping the original colors and shading.';
+    $('ink-options').hidden = $('ink-options').disabled = !ink;
+    $('ink-value').value = $('ink-strength').value;
+    $('cleanup').disabled = !$('dust-removal').checked;
+    $('cleanup-value').value = $('cleanup').disabled ? 'Off' : $('cleanup').value;
+    $('dither-options').hidden = $('dither-options').disabled = !$('dither-enabled').checked;
+    $('dither-value').value = $('dither-strength').value + '%';
     $('color-mode').hidden = $('color-mode').disabled = !color;
-    $('bicubic').hidden = !color;
-    $('filter-scope').textContent = color
-      ? 'Filters above Auto color apply to the whole page. Those below apply only to stylized panels and summaries.'
-      : 'Filters apply only to stylized panels and summaries.';
+    $('bicubic').hidden = ink && !color;
+    $('effect-target').hidden = color;
+    $('filter-scope').hidden = !color;
     $('summary-grid').closest('label').hidden = $('summary-grid').disabled = preGrid;
     $('grid-hint').textContent = preGrid
       ? 'The widest panel sets the grid for the whole page.'
@@ -208,7 +226,7 @@ function setupFilters() {
       ['grid-options', $('pixel-grid').checked]
     ]) $(id).hidden = $(id).disabled = !enabled;
     const earlierFinish = ['stock', 'press', 'original'].includes($('newsprint-style').value);
-    $('paper-limit').hidden = earlierFinish || (color && order.indexOf('newsprint') < order.indexOf('color'));
+    $('paper-limit').hidden = earlierFinish || onPage('newsprint');
     $('saturation-label').textContent = earlierFinish && $('paper-tone').value === 'warm'
       ? 'Saturation' : 'Bleed saturation';
     $('saturation-value').value = $('saturation').value + '%';
@@ -226,16 +244,27 @@ function setupFilters() {
     status.textContent = 'Updating preview…';
     timer = setTimeout(() => { s.pending = true; render(s); }, 235);
   }
+  $('dither-enabled').oninput = () => {
+    if ($('dither-enabled').checked && $('dither').value === 'none') $('dither').value = 'floyd';
+  };
+  $('dither').oninput = () => { $('dither-enabled').checked = $('dither').value !== 'none'; };
   form.oninput = update;
   $('filters-open').onclick = () => {
     const v = state.settings;
     filters.reset(v.filter_order);
+    $('pencil-to-ink').checked = v.pencil_to_ink ?? true;
+    $('ink-strength').value = v.ink_strength ?? 50;
+    $('dust-removal').checked = v.dust_removal ?? true;
+    $('cleanup').value = v.cleanup ?? 20;
     $('auto-color').checked = !!v.auto_color;
     $('color-mode').value = v.color_mode ?? 'local';
+    $('filter-target').value = v.filter_all ? 'all' : 'slides';
     $('pixel-grid').checked = v.pixel_grid ?? true;
     $('panel-grid').value = v.panel_grid_width ?? '';
     $('summary-grid').value = v.summary_grid_width ?? '';
     $('dither').value = v.dither ?? 'none';
+    $('dither-enabled').checked = v.dither_enabled !== false && $('dither').value !== 'none';
+    $('dither-strength').value = v.dither_strength ?? 100;
     $('newsprint').checked = !!v.newsprint;
     $('newsprint-style').value = v.newsprint_style ?? 'sunday';
     $('paper-tone').value = v.paper_tone ?? 'neutral';
