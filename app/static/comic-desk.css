@@ -170,13 +170,19 @@ dialog::backdrop { background: #2224; }
 
 /* Keep the export controls aligned with the destination and file selectors. */
 .wordmark { font-weight:700; }
-.wordmark::before, #add-folder::before, #add-files::before {
+.wordmark::before, [data-open-folder]::before, #add-files::before {
   content:""; display:inline-block; width:16px; height:16px; vertical-align:middle;
   background:center/contain no-repeat; flex:none;
 }
 .wordmark::before { background-image:url(icons/comic-strip.svg); margin-right:6px; }
-#add-folder::before { background-image:url(icons/folder-open.svg); }
+[data-open-folder]::before { background-image:url(icons/folder-open.svg); }
 #add-files::before { background-image:url(icons/photos.svg); }
+.folder-picker { display:flex; gap:4px; min-width:0; }
+.folder-picker > :first-child { flex:1; }
+.folder-picker > [data-open-folder] { display:grid; place-items:center; flex:none; min-width:26px; padding:0; }
+@media(max-width:650px), (pointer:coarse) {
+  .folder-picker > [data-open-folder] { min-width:44px; }
+}
 #selected-outputs:not([hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px 12px; padding:5px 7px 5px 110px; }
 #selected-outputs > .check { width:auto; white-space:normal; }
 #selected-outputs input, #caption-naming input { flex:none; }
@@ -197,7 +203,7 @@ dialog::backdrop { background: #2224; }
   #selected-outputs .check, #caption-naming { min-height:44px; }
   #drive-options { display:grid; }
   #drive-options > * { grid-column:1/-1; }
-  .destination:has(#output:not([type=hidden])) > button { grid-column:1/-1; }
+  .destination:has(#output:not([type=hidden])) > :is(button,.folder-picker) { grid-column:1/-1; }
 }
 
 /* Pencil cleanup always runs on the source, before the movable effects. */

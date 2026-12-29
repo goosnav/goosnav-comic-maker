@@ -1,18 +1,43 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name=session]').content;
-const state = {settings:{}, sources:[], selected:new Set(), paths:[], jobs:[], lastJobs:'', currentJobId:null, outputManual:false};
+const state = {settings:{}, sources:[], selected:new Set(), paths:[], sourcePath:'', jobs:[], lastJobs:'', currentJobId:null, outputManual:false};
 const historyPage=document.body.dataset.page==='history';
 if(historyPage){document.title='Export history · Goosnav Comic Maker';document.querySelector('.import').hidden=true;$('history-title').hidden=false;$('export-heading').hidden=true;const link=$('history-link');link.textContent='Back to comics';link.href='/';link.removeAttribute('target');}
 const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,body,options={}){const response=await fetch(path,{...options,method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Session':token},body:body===undefined?undefined:JSON.stringify(body)});let value;try{value=await response.json();}catch{throw Error('The app returned an unreadable response.');}if(!response.ok)throw Error(value.error||value.detail||'Request failed');return value;}
 function notice(message){$('notice').textContent=message;$('notice').hidden=!message;}
 function act(fn){return async event=>{try{await fn(event);}catch(error){notice(error.message);}};}
+
+const folderButtons = [...document.querySelectorAll('[data-open-folder]')];
+function readSourcePaths() {
+  return $('paths').value.split('\n').map(path => path.trim()).filter(Boolean);
+}
+function currentSourcePath(paths = readSourcePaths()) {
+  return paths.includes(state.sourcePath) ? state.sourcePath : (paths.at(-1) ?? '');
+}
+function folderPath(field) {
+  if (field === 'paths') return currentSourcePath();
+  return field === 'output' ? $(field).value : $(field).value.trim();
+}
+function updateFolderButtons() {
+  for (const button of folderButtons) button.disabled = !folderPath(button.dataset.openFolder).trim();
+}
+for (const button of folderButtons) {
+  const field = button.dataset.openFolder;
+  $(field).addEventListener('input', () => {
+    if (field === 'paths') state.sourcePath = '';
+    updateFolderButtons();
+  });
+  button.onclick = act(() => api('/api/open-folder', {path:folderPath(field), mode:button.dataset.folderMode}));
+}
 // Keep the preview and export on the same sheet. Advance only after queuing.
 function newPaperSeed() { return crypto.getRandomValues(new Uint32Array(1))[0]; }
 let paperSeed = newPaperSeed();
 function settings(){return {...state.settings,paper_seed:paperSeed,...extraSettings(),recursive:$('recursive').checked,lines_file:$('lines').value.trim(),ad_enabled:$('ad-on').checked,ad_folder:$('ad-folder').value.trim(),export_mode:$('export-mode').value,selected_outputs:selectedOutputs().length?selectedOutputs():state.settings.selected_outputs,caption_filenames:$('caption-filenames').checked};}
-function fill(values){state.settings={...values};fillExtraSlides(values);showFilterSummary(values);$('recursive').checked=values.recursive;$('lines').value=values.lines_file||'';$('ad-on').checked=!!values.ad_enabled;$('ad-folder').value=values.ad_folder||'';$('export-mode').value=values.export_mode||'full';$('caption-filenames').checked=!!values.caption_filenames;for(const box of folderBoxes)box.checked=(values.selected_outputs||[values.single_output||'all-full-size-pages']).includes(box.value);exportControls();for(const [id,key] of Object.entries({'master-scale':'master_scale','pattern':'pattern'}))$(id).value=values[key]??'';}
+function fill(values){state.settings={...values};fillExtraSlides(values);showFilterSummary(values);$('recursive').checked=values.recursive;$('lines').value=values.lines_file||'';$('ad-on').checked=!!values.ad_enabled;$('ad-folder').value=values.ad_folder||'';$('export-mode').value=values.export_mode||'full';$('caption-filenames').checked=!!values.caption_filenames;for(const box of folderBoxes)box.checked=(values.selected_outputs||[values.single_output||'all-full-size-pages']).includes(box.value);exportControls();for(const [id,key] of Object.entries({'master-scale':'master_scale','pattern':'pattern'}))$(id).value=values[key]??'';
+  updateFolderButtons();
+}
 const folderBoxes = [...$('selected-outputs').querySelectorAll('input')];
 function selectedOutputs(){return folderBoxes.filter(box=>box.checked).map(box=>box.value);}
 function needsFolder(){return $('export-mode').value==='single' && !selectedOutputs().length;}
@@ -44,8 +69,36 @@ for(const id of ['export-mode','selected-outputs'])$(id).onchange=act(async()=>{
 });
 function controls(){const n=state.selected.size;$('source-count').textContent=state.sources.length?`${n} of ${state.sources.length} comics selected`:'No comics selected';$('process').disabled=!n||needsFolder();$('process').textContent=n?`Process ${n} comic${n===1?'':'s'}`:'Process comics';}
 function renderSources(){$('sources').innerHTML=state.sources.length?state.sources.map(s=>`<div class="source-row"><input type="checkbox" id="select-${s.id}" data-select="${s.id}" ${state.selected.has(s.id)?'checked':''}><label for="select-${s.id}" title="${esc(s.path)}">${esc(s.name)}</label><button data-edit="${s.id}">Edit panels</button></div>`).join(''):'<p class="empty">Choose your scans to begin.</p>';controls();}
-async function scan(){state.paths=$('paths').value.split('\n').map(v=>v.trim()).filter(Boolean);notice('Reading files…');const value=await api('/api/scan',{paths:state.paths,settings:settings(),destination:$('output').value,manual:state.outputManual});state.sources=value.sources;if(!state.outputManual&&value.default_output)$('output').value=value.default_output;state.selected=new Set(value.sources.map(s=>s.id));renderSources();notice(value.warnings.join(' · ')||(!value.sources.length?'No matching images found.':''));return value;}
-async function choose(kind){const value=await api('/api/dialog',{kind});if(!value.paths.length)return;if(kind==='output'){$('output').value=value.paths[0];state.outputManual=true;return;}$('paths').value=[...new Set([...state.paths,...value.paths])].join('\n');await scan();}
+async function scan() {
+  state.paths = readSourcePaths();
+  state.sourcePath = currentSourcePath(state.paths);
+  updateFolderButtons();
+  notice('Reading files…');
+  const value = await api('/api/scan', {
+    paths:state.paths, source_path:state.sourcePath, settings:settings(),
+    destination:$('output').value, manual:state.outputManual
+  });
+  state.sources = value.sources;
+  if (!state.outputManual && value.default_output) $('output').value = value.default_output;
+  state.selected = new Set(value.sources.map(s => s.id));
+  renderSources();
+  updateFolderButtons();
+  notice(value.warnings.join(' · ') || (!value.sources.length ? 'No matching images found.' : ''));
+  return value;
+}
+async function choose(kind) {
+  const {paths} = await api('/api/dialog', {kind});
+  if (!paths.length) return;
+  if (kind === 'output') {
+    $('output').value = paths[0];
+    state.outputManual = true;
+    updateFolderButtons();
+    return;
+  }
+  state.sourcePath = paths.at(-1).trim();
+  $('paths').value = [...new Set([...readSourcePaths(), ...paths])].join('\n');
+  await scan();
+}
 let extraFiles = [];
 function extraSettings(){
   return {extra_slide_mode:$('extra-mode').value, extra_slide_files:[...extraFiles],
@@ -60,7 +113,7 @@ function fillExtraSlides(values){
 }
 function renderExtraSlides(){
   const mode = $('extra-mode').value;
-  for(const id of ['extra-folder','choose-extra-folder','extra-count-label','extra-count'])
+  for(const id of ['extra-folder','extra-folder-picker','extra-count-label','extra-count'])
     $(id).hidden = mode !== 'folder';
   $('add-extra-files').hidden = mode !== 'files';
   $('add-extra-files').disabled = extraFiles.length >= 5;
@@ -86,6 +139,7 @@ function renderExtraSlides(){
 let extraSave = Promise.resolve();
 function saveExtraSlides(){
   renderExtraSlides();
+  updateFolderButtons();
   const values = extraSettings();
   extraSave = extraSave.catch(()=>{}).then(()=>api('/api/settings',values));
   return extraSave;
@@ -112,7 +166,11 @@ $('extra-files').onclick = act(async event=>{
   else if(index > 0) [extraFiles[index-1],extraFiles[index]] = [extraFiles[index],extraFiles[index-1]];
   await saveExtraSlides();
 });
-const saveExtras=act(async()=>{const {lines_file,caption_filenames,ad_enabled,ad_folder}=settings();state.settings=await api('/api/settings',{lines_file,caption_filenames,ad_enabled,ad_folder});});
+const saveExtras=act(async()=>{
+  updateFolderButtons();
+  const {lines_file,caption_filenames,ad_enabled,ad_folder}=settings();
+  state.settings=await api('/api/settings',{lines_file,caption_filenames,ad_enabled,ad_folder});
+});
 $('caption-filenames').onchange=()=>{exportControls();saveExtras();};
 $('choose-lines').onclick=act(async()=>{const value=await api('/api/dialog',{kind:'files'});if(!value.paths.length)return;$('lines').value=value.paths[0];await saveExtras();});
 $('choose-ad').onclick=act(async()=>{const value=await api('/api/dialog',{kind:'folder'});if(!value.paths.length)return;$('ad-folder').value=value.paths[0];$('ad-on').checked=true;await saveExtras();});
@@ -205,4 +263,26 @@ document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.c
 $('settings-form').onsubmit=act(async event=>{event.preventDefault();const values={...settings(),master_scale:Number($('master-scale').value),canvas_width:2160,pattern:$('pattern').value||'*'};fill(await api('/api/settings',values));$('settings-dialog').close();if(state.paths.length)await scan();});
 let pollTimer;
 $('quit').onclick=act(async()=>{await api('/api/quit',{});clearInterval(pollTimer);notice('The app has stopped. Reopen the launcher to return.');});
-(async()=>{try{const value=await api('/api/state');fill(value.settings);state.colorKeyAvailable=value.color_key_available;state.colorSetup=value.color_setup;state.outputManual=!!value.session.output_manual;$('output').value=(state.outputManual&&value.session.output)||value.default_output;state.paths=value.session.paths||[];$('paths').value=state.paths.join('\n');state.sources=value.session.sources||[];state.selected=new Set(state.sources.map(s=>s.id));state.jobs=value.jobs;renderSources();renderJobs();api('/api/drive').then(value=>{driveConnection=value;savedDriveLink=value.link;if(!$('drive-link').value)$('drive-link').value=value.link;updateDriveControls();}).catch(error=>showDriveStatus(error.message));pollTimer=setInterval(poll,1800);}catch(error){notice(error.message);}})();
+(async()=>{
+  try {
+    const value = await api('/api/state');
+    fill(value.settings);
+    state.colorKeyAvailable = value.color_key_available;
+    state.colorSetup = value.color_setup;
+    state.outputManual = !!value.session.output_manual;
+    $('output').value = (state.outputManual && value.session.output) || value.default_output;
+    state.paths = value.session.paths || [];
+    state.sourcePath = value.session.source_path || '';
+    $('paths').value = state.paths.join('\n');
+    state.sources = value.session.sources || [];
+    state.selected = new Set(state.sources.map(s => s.id));
+    state.jobs = value.jobs;
+    renderSources();
+    updateFolderButtons();
+    renderJobs();
+    api('/api/drive').then(value=>{driveConnection=value;savedDriveLink=value.link;if(!$('drive-link').value)$('drive-link').value=value.link;updateDriveControls();}).catch(error=>showDriveStatus(error.message));
+    pollTimer = setInterval(poll, 1800);
+  } catch (error) {
+    notice(error.message);
+  }
+})();

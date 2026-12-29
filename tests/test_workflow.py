@@ -473,6 +473,41 @@ def test_destination_defaults_inside_the_source_folder(tmp_path):
         assert client.get('/api/state').json()['default_output']==str(folder)
 
 
+def test_folder_shortcuts_resolve_the_current_local_path(tmp_path, monkeypatch):
+    first = tmp_path/'First comics'
+    current = tmp_path/'Comics · new'
+    first.mkdir()
+    current.mkdir()
+    caption = current/'Caption lines.txt'
+    caption.write_text('Hello\n')
+    opened = []
+    monkeypatch.setattr('comic_maker.server.subprocess.Popen', lambda argv, **_: opened.append(argv[1:]))
+    headers = {'x-session': 'test'}
+    with TestClient(create_app(Store(tmp_path/'state'), 'test')) as client:
+        url = '/api/open-folder'
+        assert client.post(url, json={'path': str(current)}).status_code == 403
+        for body, folder in [
+            ({'path': str(first)}, first),
+            ({'path': str(current)}, current),
+            ({'path': str(caption), 'mode': 'parent'}, current),
+            ({'path': str(caption), 'mode': 'source'}, current),
+        ]:
+            response = client.post(url, headers=headers, json=body)
+            assert response.json() == {'ok': True}
+            assert opened[-1] == [str(folder)]
+        for path in ('', str(current/'missing'), str(caption)):
+            assert client.post(url, headers=headers, json={'path': path}).status_code == 400
+        assert len(opened) == 4
+
+        # Reselecting the first folder follows the picker without moving the
+        # batch's default destination or changing its additive import list.
+        paths = [str(first), str(current)]
+        assert client.post('/api/scan', headers=headers, json={'paths': paths, 'source_path': paths[0]}).is_success
+        reloaded = client.get('/api/state').json()
+        assert reloaded['session']['paths'] == paths
+        assert reloaded['session']['source_path'] == reloaded['default_output'] == str(first)
+
+
 def test_shared_square_preserves_page_geometry_and_reading_order(tmp_path):
     source = tmp_path/'grid.png'
     page = Image.new('RGB', (700, 820), 'white')

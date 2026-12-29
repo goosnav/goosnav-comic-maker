@@ -57,6 +57,12 @@ def derived_output(paths):
     return str(first if first.is_dir() else first.parent) if first and first.exists() else None
 
 
+def open_in_file_manager(path):
+    command = 'open' if sys.platform == 'darwin' else 'explorer' if sys.platform == 'win32' else 'xdg-open'
+    subprocess.Popen([command, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {'ok': True}
+
+
 def color_authorization(body, settings):
     if not settings.auto_color or settings.color_mode != 'api':
         return None
@@ -137,9 +143,7 @@ def create_app(store=None,token=None, *, book_downloads=None):
     def open_book_downloads():
         if not downloads.is_dir():
             raise ValueError('The Downloads folder is unavailable.')
-        opener = 'open' if sys.platform == 'darwin' else 'explorer' if sys.platform == 'win32' else 'xdg-open'
-        subprocess.Popen([opener, str(downloads)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return {'ok': True}
+        return open_in_file_manager(downloads)
 
     @app.get('/health/ready')
     def health(): return {'ok':True,'version':__version__}
@@ -158,6 +162,19 @@ def create_app(store=None,token=None, *, book_downloads=None):
     @app.post('/api/dialog')
     def choose(body:dict): return {'paths':dialog(body.get('kind','folder'))}
 
+    @app.post('/api/open-folder')
+    def open_selected_folder(body: dict):
+        value = body.get('path')
+        if not isinstance(value, str) or not value.strip() or '\0' in value:
+            raise ValueError('Choose a file or folder first.')
+        path = Path(os.path.expanduser(value)).absolute()
+        mode = body.get('mode')
+        if mode == 'parent' or (mode == 'source' and path.is_file()):
+            path = path.parent
+        if not path.is_dir():
+            raise ValueError(f'Could not open the folder at {path}.')
+        return open_in_file_manager(path)
+
     @app.post('/api/scan')
     def scan(body:dict):
         values=Settings.model_validate(body.get('settings',store.settings().model_dump()))
@@ -166,7 +183,14 @@ def create_app(store=None,token=None, *, book_downloads=None):
         files,warnings=pipeline.discover(paths,values,body.get('output'))
         sources=jobs.register(files)
         previous_session=store.read('session.json',{})
-        atomic_json(store.root/'session.json',{'paths':paths,'sources':sources,'output':body.get('destination',body.get('output',previous_session.get('output',''))),'output_manual':bool(body.get('manual'))})
+        current_source = body.get('source_path')
+        atomic_json(store.root/'session.json', {
+            'paths': paths,
+            'source_path': current_source if current_source in paths else (paths[-1] if paths else ''),
+            'sources': sources,
+            'output': body.get('destination', body.get('output', previous_session.get('output', ''))),
+            'output_manual': bool(body.get('manual')),
+        })
         return {'sources':sources,'warnings':warnings,'default_output':derived_output(paths)}
 
     @app.get('/api/source/{identifier}')
@@ -434,9 +458,7 @@ def create_app(store=None,token=None, *, book_downloads=None):
             item=next((i for i in job['items'] if i['id']==body['source']),None)
             result = (item or {}).get('result',{})
             path = result.get('public_output', result.get('output', path))
-        command=['open',path] if sys.platform=='darwin' else ['explorer',path] if sys.platform=='win32' else ['xdg-open',path]
-        subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        return {'ok':True}
+        return open_in_file_manager(path)
 
     @app.post('/api/quit')
     def quit_app():

@@ -23,7 +23,13 @@
 </header>
 <main id="comic-panel" aria-label="Comic Maker">
 <div id="notice" role="status" hidden></div>
-<section class="import"><h1>Process comics</h1><div class="import-bar"><button id="add-folder">Choose folder</button><button id="add-files">Choose files</button><label class="check"><input id="recursive" type="checkbox" checked> Include subfolders</label></div>
+<section class="import"><h1>Process comics</h1><div class="import-bar">
+  <div class="folder-picker">
+    <button id="add-folder">Choose folder</button>
+    <button type="button" data-open-folder="paths" data-folder-mode="source" aria-label="Open source folder" title="Open source folder" disabled></button>
+  </div>
+  <button id="add-files">Choose files</button><label class="check"><input id="recursive" type="checkbox" checked> Include subfolders</label>
+</div>
 <details class="paths"><summary>Paste paths</summary><label for="paths">One file or folder per line</label><textarea id="paths" rows="3" spellcheck="false"></textarea><button id="scan">Read files</button></details>
 <div class="selection-heading"><span id="source-count">No comics selected</span><button id="select-all" class="text-button">Select all</button><button id="clear-sources" class="text-button">Clear list</button></div><div id="sources"><p class="empty">Choose your scans to begin.</p></div>
 <div class="destination"><label for="export-mode">Export</label><select id="export-mode"><option value="full">Full — all exports and per-comic folders</option><option value="batch">Batch — collection folders only</option><option value="minimal">Minimal — carousels + filtered pages</option><option value="single">Selected folders</option></select>
@@ -47,22 +53,39 @@
 <small id="page-border-note" hidden>Full pages keep their borders. Select book crops or social exports to use border normalization.</small></div>
 <details class="comic-additions">
 <summary><span id="additions-title">Captions, ads and extra slides</span><span id="caption-active" hidden>Caption filenames on</span></summary>
-<div class="destination" id="caption-options"><label for="lines">Caption lines</label><input id="lines" spellcheck="false" placeholder="One caption per line"><button id="choose-lines">Choose .txt file</button>
+<div class="destination" id="caption-options"><label for="lines">Caption lines</label><input id="lines" spellcheck="false" placeholder="One caption per line">
+<div class="folder-picker">
+  <button id="choose-lines">Choose .txt file</button>
+  <button type="button" data-open-folder="lines" data-folder-mode="parent" aria-label="Open captions folder" title="Open captions folder" disabled></button>
+</div>
 <label class="check" id="caption-naming"><input type="checkbox" id="caption-filenames"> Use captions as image filenames</label>
 <small id="caption-hint" hidden>One line per comic. Repeats get a number. Carousel slides keep their filenames.</small></div>
-<div class="destination" id="ad-options"><label for="ad-folder">Ad images</label><input id="ad-folder" spellcheck="false" placeholder="Folder of ad images (png, jpg, tif, bmp, webp, gif)"><button id="choose-ad">Choose ad folder</button><label class="check"><input id="ad-on" type="checkbox"> Include an ad after the panels</label></div>
+<div class="destination" id="ad-options"><label for="ad-folder">Ad images</label><input id="ad-folder" spellcheck="false" placeholder="Folder of ad images (png, jpg, tif, bmp, webp, gif)">
+<div class="folder-picker">
+  <button id="choose-ad">Choose ad folder</button>
+  <button type="button" data-open-folder="ad-folder" aria-label="Open ad folder" title="Open ad folder" disabled></button>
+</div>
+<label class="check"><input id="ad-on" type="checkbox"> Include an ad after the panels</label></div>
 <div class="destination" id="extra-options">
   <label for="extra-mode">Extra slides</label>
   <select id="extra-mode"><option value="off">None</option><option value="files">Selected images</option><option value="folder">Random from folder</option></select>
   <button id="add-extra-files" hidden>Add images</button>
   <input id="extra-folder" aria-label="Extra slide folder" placeholder="Folder of extra images" spellcheck="false" hidden>
-  <button id="choose-extra-folder" hidden>Choose folder</button>
+  <div id="extra-folder-picker" class="folder-picker" hidden>
+    <button id="choose-extra-folder">Choose folder</button>
+    <button type="button" data-open-folder="extra-folder" aria-label="Open extra slides folder" title="Open extra slides folder" disabled></button>
+  </div>
   <label for="extra-count" id="extra-count-label" hidden>Images per comic</label>
   <select id="extra-count" hidden><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
   <ol id="extra-files" aria-label="Extra images in posting order" hidden></ol>
 </div>
 </details>
-<div class="destination"><label for="output">Save to</label><input id="output" spellcheck="false"><button id="choose-output">Choose destination</button><button id="process" class="primary" disabled>Process comics</button></div>
+<div class="destination"><label for="output">Save to</label><input id="output" spellcheck="false">
+<div class="folder-picker">
+  <button id="choose-output">Choose destination</button>
+  <button type="button" data-open-folder="output" aria-label="Open destination folder" title="Open destination folder" disabled></button>
+</div>
+<button id="process" class="primary" disabled>Process comics</button></div>
 </section>
 <h1 id="history-title" hidden>Export history</h1>
 <div class="destination" id="drive-options">
