@@ -12,10 +12,12 @@ import tempfile
 import unicodedata
 import time
 import uuid
+from contextlib import nullcontext
+from functools import lru_cache
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
-from . import coloring, imaging, detection, __version__
+from . import borders, coloring, imaging, detection, __version__
 from .settings import FILTER_ORDER, Settings, Store, atomic_json, atomic_bytes
 from .detector_base import Box
 
@@ -154,6 +156,55 @@ def prepare(source, settings):
     clean = imaging.ink(analysis.image, settings)
     return analysis, clean, dpi
 
+def uses_borders(settings):
+    return settings.normalize_borders and bool(export_phases(settings) - {'full-page'})
+
+@lru_cache(maxsize=256)
+def _border_votes(source, sha, saved, ink_recipe, layout, canvas):
+    # Cache only the numbers. Source digest and corrected rectangles are both
+    # part of the key, so the next preview sees any newly saved boundaries.
+    strength, cleanup = ink_recipe
+    settings = Settings(pencil_to_ink=strength is not None, ink_strength=strength or 0,
+                        cleanup=cleanup or 0, layout=layout).model_copy(update={'canvas_width':canvas})
+    analysis, clean, dpi = prepare(source, settings)
+    boxes, shared = analysis.boxes, analysis.shared_frame
+    if saved:
+        values = json.loads(saved)
+        if values != [b.as_dict() for b in boxes]:
+            boxes, shared = detection.validate_boxes(values, clean.size), None
+    return borders.samples(clean, boxes, shared, settings, dpi)
+
+def border_votes(sources, settings, store, *, progress=None, lock=None):
+    """Measure one page at a time, before coloring or writing any exports."""
+    votes = []
+    for index, source in enumerate(sources):
+        if progress:
+            progress(index)
+        with lock or nullcontext():
+            try:
+                sha = digest(source)
+                saved = correction(source, store, sha).get('boxes')
+                votes.extend(_border_votes(source, sha, json.dumps(saved) if saved else None,
+                                           settings.ink_recipe, settings.layout, settings.canvas_width))
+            except (OSError, ValueError, Image.DecompressionBombError):
+                # Processing reports unreadable sources individually, as usual.
+                continue
+    return votes
+
+def batch_borders(sources, settings, store, *, progress=None, lock=None):
+    if not uses_borders(settings):
+        return None
+    return borders.targets(border_votes(sources, settings, store, progress=progress, lock=lock))
+
+def _frame_plan(clean, boxes, shared, settings, targets, dpi=(600, 600), peers=()):
+    if not uses_borders(settings):
+        return {}
+    if targets and targets['count']:
+        return targets
+    # The editor can combine unsaved rectangles with the other selected
+    # comics. A saved batch keeps its original targets when correcting crops.
+    return borders.targets([*peers, *borders.samples(clean, boxes, shared, settings, dpi)])
+
 def _preview_key(source, sha, settings):
     return fingerprint([sha, str(source), *settings.ink_recipe, COORDINATE_VERSION, __version__, 'shared-grid-1'])[:24]
 
@@ -213,7 +264,7 @@ def _preview_page(folder, meta, settings):
     with Image.open(folder/'source.png') as source:
         return imaging.ink(source, settings)
 
-def filter_preview(store, identifier, values, settings, summary=False, page=False):
+def filter_preview(store, identifier, values, settings, summary=False, page=False, border_targets=None):
     """Render only the requested slide, without a paid API call."""
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
@@ -222,17 +273,20 @@ def filter_preview(store, identifier, values, settings, summary=False, page=Fals
         image, status = coloring.proof(clean, meta['auto_boxes'], settings, folder)
         if page:
             return imaging.thumbnail(image, 2160), status
+        frame = preview_frame(meta, values)
+        plan = _frame_plan(clean, boxes, frame, settings, border_targets)
         if summary and (len(boxes) > 1 or 'stylized-summary' in export_phases(settings)):
-            slide, _ = imaging.summary_canvas(image, boxes, settings, True, preview_frame(meta, values))
+            slide, _ = imaging.summary_canvas(image, boxes, settings, True, frame, plan.get('summary'), clean)
             return slide, status
-        return imaging.panel_canvas(imaging.crop_panel(image, boxes[0]), settings, True), status
+        piece = imaging.panel_piece(image, boxes[0], settings, plan.get('panel'), clean)
+        return imaging.panel_canvas(piece, settings, True), status
 
-def render_preview(store, identifier, values, settings, selected=0, draft=None):
+def render_preview(store, identifier, values, settings, selected=0, draft=None, border_targets=None, peers=()):
     meta = preview_meta(store, identifier)
     boxes = detection.validate_boxes(values, meta['size'])
     selected = max(0, min(int(selected), len(boxes)-1))
     version = draft.version if draft else None
-    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__, version])[:24]
+    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__, version, border_targets, peers])[:24]
     folder = store.root/'previews'/key
     status = 'saved' if version else 'off'
     if not (folder/'summary.png').exists() or (settings.auto_color and not version):
@@ -245,19 +299,20 @@ def render_preview(store, identifier, values, settings, selected=0, draft=None):
                 image = coloring.load_composite(draft.current/'composite.png', clean.size)
             else:
                 image, status = coloring.proof(clean, meta['auto_boxes'], settings, original)
-            piece = imaging.crop_panel(image, boxes[selected])
+            frame = preview_frame(meta, values)
+            plan = _frame_plan(clean, boxes, frame, settings, border_targets, peers=peers)
+            piece = imaging.panel_piece(image, boxes[selected], settings, plan.get('panel'), clean)
             imaging.save(imaging.thumbnail(piece, 900), folder/'crop.png')
             imaging.save(imaging.thumbnail(imaging.panel_canvas(piece, settings), 700), folder/'regular.png')
             pixelated = settings.pixel_grid and not settings.newsprint
             slide = imaging.panel_canvas(piece, settings, True)
             imaging.save(imaging.thumbnail(slide, 1280 if settings.newsprint else 700, pixelated=pixelated), folder/'stylized.png')
-            frame = preview_frame(meta, values)
             phases = export_phases(settings)
             styled = bool(phases & {'stylized-carousel', 'stylized-summary'}) and (settings.newsprint or 'regular-carousel' not in phases)
             if len(boxes) == 1 and 'stylized-summary' not in phases:
                 summary = slide if styled else imaging.panel_canvas(piece, settings)
             else:
-                summary, _ = imaging.summary_canvas(image, boxes, settings, styled, frame)
+                summary, _ = imaging.summary_canvas(image, boxes, settings, styled, frame, plan.get('summary'), clean)
             imaging.save(imaging.thumbnail(summary, 700, pixelated=styled and pixelated), folder/'summary.png')
     return {'id': key, 'color_preview': status}
 
@@ -505,7 +560,7 @@ def _write_print(image, folder, stem, settings, dpi):
 
 def process(source: Path, export_root: Path, settings: Settings, store: Store,
             event=lambda stage: None, check=lambda: None, overrides=None, comic_name=None, number=1, stamp=None, caption=None,
-            api_key=None, job_id=None, color_only=False):
+            api_key=None, job_id=None, color_only=False, border_targets=None):
     export_root = validate_output(export_root, [source])
     imaging.validate_enlargement(source, print_scale(settings))
     sha = digest(source)
@@ -542,6 +597,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
     if digest(source) != sha:
         raise ValueError('The scan changed during processing. Retry with the current scan.')
     boxes = [b.as_dict() for b in analysis.boxes]
+    plan = _frame_plan(clean, analysis.boxes, analysis.shared_frame, settings, border_targets, dpi)
+    guide = clean if plan.get('count') else None
     if settings.auto_color:
         check(); event('Coloring with Art Bot')
         clean = draft.render(sha, clean, original_boxes, settings, api_key)
@@ -599,6 +656,11 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         for phase in ('regular-carousel', 'stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], 'original-crop-single-slide-1', frame])
     recipes = {phase: recipe for phase, recipe in recipes.items() if phase in export_phases(settings)}
+    if plan.get('count'):
+        for phase in recipes:
+            if phase != 'full-page':
+                widths = plan['print'] if phase == 'comic-crop' else [plan['panel'], plan['summary']]
+                recipes[phase] = fingerprint([recipes[phase], 'book-borders-1', widths])
     carousel = stylized_folder(target, number, stamp)
     # Color-only edits keep the artwork-independent slides and copy from this run.
     def saved_slide(name):
@@ -641,6 +703,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
               'layout': 'original crop' if analysis.shared_frame and len(boxes) > 1 else imaging.layout_base.choose_layout(analysis.boxes, settings.layout)}
     if caption:
         result['caption_name'] = caption['stem']
+    if plan:
+        result['border_targets'] = plan
     if settings.auto_color:
         result['color_edited'] = draft.meta['edited']
     def checkpoint():
@@ -671,14 +735,19 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                 if phase == 'full-page':
                     _write_print(clean, temporary, 'full-page', settings.model_copy(update={'master_scale': print_scale(settings)}), dpi)
                 elif phase == 'comic-crop':
-                    _write_print(clean.crop(imaging.crop_bounds(analysis.boxes, clean.size)), temporary, 'comic', settings, dpi)
+                    bounds = imaging.crop_bounds(analysis.boxes, clean.size)
+                    crop = borders.print_crop(clean, bounds, analysis.boxes, analysis.shared_frame, plan.get('print'), dpi, guide)
+                    _write_print(crop, temporary, 'comic', settings, dpi)
+                    del crop
                 else:
                     styled = phase in ('stylized-carousel','stylized-summary')
                     summary_only = phase == 'stylized-summary'
                     if not summary_only:
                         for i, box in enumerate(analysis.boxes, 1):
                             check()
-                            imaging.save(imaging.panel_canvas(imaging.crop_panel(clean, box), settings, styled), temporary/f'image-{i}.png')
+                            piece = imaging.panel_piece(clean, box, settings, plan.get('panel'), guide)
+                            imaging.save(imaging.panel_canvas(piece, settings, styled), temporary/f'image-{i}.png')
+                            del piece
                     slot = 1 if summary_only else len(boxes)+1
                     if styled and not summary_only and settings.ad_enabled:
                         name = f'image-{slot}.png'
@@ -693,7 +762,8 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                             write_slide_image(path, temporary/f'image-{slot}.png')
                             slot += 1
                     if summary_only or len(boxes) > 1:
-                        summary, layout = imaging.summary_canvas(clean, analysis.boxes, settings, styled, analysis.shared_frame)
+                        summary, layout = imaging.summary_canvas(clean, analysis.boxes, settings, styled,
+                                                                 analysis.shared_frame, plan.get('summary'), guide)
                         result['layout'] = layout
                         imaging.save(summary, temporary/f'image-{slot}.png')
                     if styled and not summary_only and settings.lines_file:

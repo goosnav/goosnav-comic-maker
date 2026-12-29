@@ -46,6 +46,14 @@ For a finished comic, turn **Pencil to ink** off and leave **Auto color** off. T
 
 With Auto color off, **Apply effects to** defaults to **Stylized panels and summaries**. Choose **All exports** to run the enabled effects once on the whole page before creating print files, crops and slides. Compare **Whole page**, **First panel** and **Summary** in the preview, then click **Save filters**.
 
+### Match borders across a batch
+
+Select the comics to process together and turn on **Normalize borders** beside **Filters**. It starts off. The preview and export use Book Maker's method across the entire selection. Each complete frame contributes the median of its four sides. The batch median accounts for the size of the panel on a carousel slide, on a summary or in a print crop. The preview shows how many frames contributed.
+
+Thin strokes grow toward the paper. Heavy strokes are trimmed from the outside only where the outline is clear. Uncertain frames stay untouched. Shared grids keep their original dividers in the summary and book crop. **Full-size pages and uncropped print pages skip border normalization**, even when other effects apply to all exports.
+
+For a missed edge, choose **Edit panels**, adjust the crop and use **Save & regenerate**. Comic Maker measures the corrected edges again and matches them to the saved batch median. The other comics stay in place. Start a new batch to calculate a new median from all saved corrections.
+
 ## Auto color
 
 Auto color starts off. This checkout uses [Art Bot](https://github.com/goosnav/art-bot) as a pinned submodule. On another machine, clone Comic Maker with `--recurse-submodules` or run `git submodule update --init vendor/art-bot` before launching. The first color pass installs Art Bot’s separate locked environment with uv. Comic Maker’s usual black-and-white workflow works without the submodule.
@@ -231,6 +239,8 @@ Set `COMIC_MAKER_DATA` for isolated work. The server binds to loopback and check
 ```
 
 For a finished color page with only newsprint on every export, use `{"pencil_to_ink": false, "pixel_grid": false, "newsprint": true, "filter_all": true}`. Add `"dither": "floyd", "dither_strength": 50` for a half-strength screen.
+
+Set `"normalize_borders": true` to match borders across the files in one batch command.
 
 For local color, add `"auto_color": true` to the settings JSON. The default `filter_order` is `["pixel_grid", "dither", "color", "newsprint"]`. Set `"color_mode": "api"` to use the strip planner. Paid CLI requests require both `OPENAI_API_KEY` and an explicit `--allow-paid-color` for that batch. Without that flag the API mode can only replay a saved plan.
 

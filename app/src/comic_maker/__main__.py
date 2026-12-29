@@ -95,10 +95,12 @@ def main():
                 pass
         pipeline.validate_carousel_settings(settings)
         root = pipeline.create_run(args.out, settings) if files else None
+        border_targets = pipeline.batch_borders(files, settings, store) if len(files) > 1 else None
         results=[]
         captions = pipeline.allocate_captions(settings, len(files))
         for number,(path,name,caption) in enumerate(zip(files,pipeline.allocate_names(files),captions),1):
-            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number,caption=caption,api_key=key))
+            try: results.append(pipeline.process(path,root,settings,store,comic_name=name,number=number,caption=caption,api_key=key,
+                                                 border_targets=border_targets))
             except Exception as exc: results.append({'source':str(path),'status':'failed','error':str(exc)})
         report={'results':results,'warnings':warnings,'output':str(root) if root else None}
         if args.json: print(json.dumps(report))

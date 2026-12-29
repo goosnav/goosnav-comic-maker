@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageOps, ImageCms
 from .settings import Settings, atomic_bytes
 from .detector_base import Box
-from . import layout_base, newsprint, red_sun
+from . import borders, layout_base, newsprint, red_sun
 
 MAX_PIXELS = 85_000_000
 MAX_PRINT_PIXELS = 200_000_000
@@ -107,7 +107,7 @@ def crop_bounds(boxes: list[Box], size):
             min(w, max(b.x+b.w for b in boxes) + margin), min(h, max(b.y+b.h for b in boxes) + margin))
 
 def crop_panel(art, box):
-    return art.crop((box.x, box.y, box.x + box.w, box.y + box.h))
+    return borders.crop(art, box)
 
 def resize_piece(piece, size, stylized=False):
     size = tuple(max(1, round(v)) for v in size)
@@ -220,19 +220,30 @@ def panel_canvas(piece, settings, stylized=False):
     frame.paste(piece, ((width-piece.width)//2, (height-piece.height)//2))
     return _filter_at_size(frame, late, settings, settings.panel_grid_width)
 
-def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None):
+def panel_piece(art, box, settings, target=None, guide=None):
+    return borders.fit(art, box, target, borders.slide_scale(box.w, box.h, settings.canvas_width), guide)
+
+def summary_canvas(art, boxes, settings, stylized=False, shared_frame=None, target=None, guide=None):
     if shared_frame is not None and len(boxes) > 1:
-        crop = crop_panel(art, shared_frame)
         grid = settings.model_copy(update={'panel_grid_width': settings.summary_grid_width})
-        return panel_canvas(crop, grid, stylized), 'original crop'
+        piece = panel_piece(art, shared_frame, grid, target, guide)
+        return panel_canvas(piece, grid, stylized), 'original crop'
     frame, early, late, nearest = _canvas(settings, stylized)
-    layout = layout_base.choose_layout(boxes, settings.layout)
-    placements, _ = layout_base.place(boxes, layout_base.row_plans(boxes)[layout])
+    layout, placements = borders.placements(boxes, settings)
     factor = frame.width / 1080
     for box, (x,y,w,h) in zip(boxes, placements):
-        piece = _piece(crop_panel(art, box), early, settings, settings.summary_grid_width)
-        piece = resize_piece(piece, (w * factor, h * factor), nearest)
-        frame.paste(piece, (round(x*factor), round(y*factor)))
+        cell = (w * factor, h * factor)
+        left, top = round(x*factor), round(y*factor)
+        piece = borders.fit(art, box, target, max(cell) / max(box.w, box.h), guide)
+        if piece.size != (box.w, box.h):
+            # Fit the white rim inside this panel's slot without stretching the drawing.
+            scale = min(cell[0] / piece.width, cell[1] / piece.height)
+            size = (piece.width * scale, piece.height * scale)
+            left += round((cell[0] - size[0]) / 2)
+            top += round((cell[1] - size[1]) / 2)
+            cell = size
+        piece = _piece(piece, early, settings, settings.summary_grid_width)
+        frame.paste(resize_piece(piece, cell, nearest), (left, top))
     return _filter_at_size(frame, late, settings, settings.summary_grid_width), layout
 
 def thumbnail(img, edge=1400, pixelated=False):

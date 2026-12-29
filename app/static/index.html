@@ -30,6 +30,7 @@
   <div id="slide-effects">
     <button id="filters-open" aria-haspopup="dialog">Filters</button>
     <label class="check"><input id="quick-ink" type="checkbox">Pencil to ink</label>
+    <label class="check" title="Match panel borders to the batch median. Full pages are excluded."><input id="quick-borders" type="checkbox">Normalize borders</label>
     <label class="check"><input id="quick-color" type="checkbox">Auto color<span id="quick-api" hidden> (OpenAI)</span></label>
     <label class="check"><input id="quick-grid" type="checkbox">Red Sun</label>
     <label class="check"><input id="quick-newsprint" type="checkbox">Newsprint</label>
@@ -42,7 +43,8 @@
 <label class="check"><input type="checkbox" value="all-book-prints"> Book print crops</label>
 <label class="check"><input type="checkbox" value="all-processed-pages"> Print-ready pages (PNG + TIFF)</label>
 <label class="check"><input type="checkbox" value="all-social"> Social images (flat folder)</label>
-<small id="folder-required" hidden>Select at least one folder.</small></div>
+<small id="folder-required" hidden>Select at least one folder.</small>
+<small id="page-border-note" hidden>Full pages keep their borders. Select book crops or social exports to use border normalization.</small></div>
 <details class="comic-additions">
 <summary><span id="additions-title">Captions, ads and extra slides</span><span id="caption-active" hidden>Caption filenames on</span></summary>
 <div class="destination" id="caption-options"><label for="lines">Caption lines</label><input id="lines" spellcheck="false" placeholder="One caption per line"><button id="choose-lines">Choose .txt file</button>
@@ -102,6 +104,13 @@
               </div>
             </div>
           </fieldset>
+        </div>
+        <div id="border-section">
+          <div class="ink-heading">
+            <label class="check"><input id="normalize-borders" type="checkbox" aria-describedby="border-hint">Normalize borders</label>
+            <span id="border-count">Batch median</span>
+          </div>
+          <p class="hint" id="border-hint">Match the median border width across all selected comics. Applies to slides and book crops. Full pages are excluded.</p>
         </div>
         <div class="filter-endpoint">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 4h12l-6 9z"/></svg>

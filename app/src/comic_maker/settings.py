@@ -13,6 +13,7 @@ Collection = Literal['all-full-size-pages', 'all-social-carousels', 'all-social-
 FILTER_ORDER = ['pixel_grid', 'dither', 'color', 'newsprint']
 
 class Settings(BaseModel):
+    normalize_borders: bool = False
     pencil_to_ink: bool = True
     ink_strength: int = Field(50, ge=0, le=100)
     dust_removal: bool = True

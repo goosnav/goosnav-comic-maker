@@ -2,6 +2,8 @@
 
 function showFilterSummary(values) {
   $('quick-ink').checked = values.pencil_to_ink ?? true;
+  $('quick-borders').checked = !!values.normalize_borders;
+  updateBorderNotice();
   $('quick-newsprint').checked = !!values.newsprint;
   $('quick-grid').checked = values.pixel_grid ?? true;
   $('quick-color').checked = !!values.auto_color;
@@ -77,7 +79,8 @@ function setupFilters() {
 
   const filters = setupFilterOrder($('filter-order'), update);
   const controls = $('slide-effects').querySelectorAll('input,button');
-  for (const [id, key] of [['quick-ink', 'pencil_to_ink'], ['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid'], ['quick-color', 'auto_color']]) {
+  for (const [id, key] of [['quick-ink', 'pencil_to_ink'], ['quick-borders', 'normalize_borders'],
+                           ['quick-newsprint', 'newsprint'], ['quick-grid', 'pixel_grid'], ['quick-color', 'auto_color']]) {
     $(id).onchange = act(async () => {
       const value = $(id).checked;
       controls.forEach(control => control.disabled = true);
@@ -99,6 +102,7 @@ function setupFilters() {
     // Moving the grid above Auto color can hide an unfinished summary width.
     const width = (id, saved) => $(id).validity.valid ? $(id).valueAsNumber || null : saved;
     return {
+      normalize_borders: $('normalize-borders').checked,
       pencil_to_ink: $('pencil-to-ink').checked,
       ink_strength: $('ink-strength').valueAsNumber,
       dust_removal: $('dust-removal').checked,
@@ -162,6 +166,7 @@ function setupFilters() {
         method:'POST',
         headers:{'Content-Type':'application/json', 'X-Session':token},
         body:JSON.stringify({preview:s.meta.id, boxes:s.meta.boxes, settings:values,
+                            ids:values.normalize_borders ? [...state.selected] : undefined,
                             summary:view.value === 'summary', page:view.value === 'page'})
       });
       if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || 'Preview failed.');
@@ -176,6 +181,9 @@ function setupFilters() {
         URL.revokeObjectURL(currentUrl);
         currentUrl = image.src = url;
         image.hidden = zoom.disabled = false;
+        const count = response.headers.get('X-Border-Count');
+        if (count !== null) $('border-count').textContent = count === '0' ? 'No complete frames'
+          : `Median of ${count} frame${count === '1' ? '' : 's'}`;
         const message = {
           local: 'Local color draft',
           pending: 'Preview without color. OpenAI runs only after confirmation.',
@@ -197,6 +205,7 @@ function setupFilters() {
   }
 
   function update() {
+    $('border-count').textContent = 'Batch median';
     const ink = $('pencil-to-ink').checked;
     const color = $('auto-color').checked;
     const order = filters.order();
@@ -241,7 +250,8 @@ function setupFilters() {
       status.textContent = 'Use widths from 16 to 16384 or leave them blank.';
       return;
     }
-    status.textContent = 'Updating preview…';
+    status.textContent = $('normalize-borders').checked && view.value !== 'page'
+      ? 'Measuring borders across selected comics…' : 'Updating preview…';
     timer = setTimeout(() => { s.pending = true; render(s); }, 235);
   }
   $('dither-enabled').oninput = () => {
@@ -252,6 +262,7 @@ function setupFilters() {
   $('filters-open').onclick = () => {
     const v = state.settings;
     filters.reset(v.filter_order);
+    $('normalize-borders').checked = !!v.normalize_borders;
     $('pencil-to-ink').checked = v.pencil_to_ink ?? true;
     $('ink-strength').value = v.ink_strength ?? 50;
     $('dust-removal').checked = v.dust_removal ?? true;

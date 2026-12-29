@@ -273,6 +273,18 @@ class Jobs:
                 self.save(job)
         job['status']='running';persist()
         try:
+            # Freeze a multi-comic batch's median before the first export.
+            # A retry or corrected crop must still match the other slides.
+            if pipeline.uses_borders(settings) and len(job['items']) > 1 and 'border_targets' not in job:
+                def measuring(index):
+                    check()
+                    job['border_progress'] = index + 1
+                    persist()
+                job['border_targets'] = pipeline.batch_borders(
+                    [Path(i['source']) for i in job['items']], settings, self.store,
+                    progress=measuring, lock=self.image_lock)
+                job.pop('border_progress', None)
+                persist()
             for number,item in enumerate(job['items'],1):
                 if (only and item['id'] != only) or item['status'] in ('failed','partial','cancelled'):
                     continue
@@ -294,7 +306,9 @@ class Jobs:
                         result=pipeline.process(Path(item['source']), Path(job['output']), item_settings, self.store,
                             event, check, comic_name=item.get('folder'), number=number, stamp=job.get('stamp'),
                             caption=item.get('caption'), api_key=api_key, job_id=identifier,
-                            color_only=item.get('color_only', False))
+                            color_only=item.get('color_only', False), border_targets=job.get('border_targets'))
+                    if not job.get('border_targets', {}).get('count') and result.get('border_targets'):
+                        job['border_targets'] = result['border_targets']
                     item.pop('color_only', None)
                     item['result']=result
                     item.pop('error', None)
@@ -321,7 +335,14 @@ class Jobs:
             if job['status'] == 'complete':
                 job['collection_version'] = 2
                 job.pop('collection_error', None)
+        except Cancelled:
+            # Stopped during the measurement pass, before any export began.
+            job['status'] = 'cancelled'
+            for item in job['items']:
+                if item['status'] == 'queued':
+                    item.update(status='cancelled', stage='Stopped')
         finally:
+            job.pop('border_progress', None)
             if job['status']=='running': job['status']='partial'
             persist()
             # Readable batch report alongside individual manifests, with no credentials.

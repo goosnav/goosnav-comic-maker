@@ -214,21 +214,35 @@ def create_app(store=None,token=None, *, book_downloads=None):
     def filter_preview(body:dict):
         settings = Settings.model_validate(body.get('settings', {}))
         data = BytesIO()
+        targets = None
+        if pipeline.uses_borders(settings) and not body.get('page') and body.get('ids'):
+            paths = [jobs.source(i) for i in dict.fromkeys(body['ids'])]
+            targets = pipeline.batch_borders(paths, settings, store, lock=jobs.image_lock)
         with jobs.image_lock:
             slide, status = pipeline.filter_preview(store, body['preview'], body['boxes'], settings,
-                                                    summary=body.get('summary', False), page=body.get('page', False))
+                                                    summary=body.get('summary', False), page=body.get('page', False),
+                                                    border_targets=targets)
             slide.save(data, format='PNG', compress_level=1)
-        return Response(data.getvalue(), media_type='image/png', headers={'X-Color-Preview': status})
+        headers = {'X-Color-Preview': status}
+        if targets:
+            headers['X-Border-Count'] = str(targets['count'])
+        return Response(data.getvalue(), media_type='image/png', headers=headers)
 
     @app.post('/api/preview/render')
     def render_preview(body:dict):
+        settings = Settings.model_validate(body.get('settings',{}))
+        peers = ()
+        if pipeline.uses_borders(settings) and not body.get('job') and body.get('peers'):
+            others = [jobs.source(i) for i in dict.fromkeys(body['peers'])]
+            peers = pipeline.border_votes(others, settings, store, lock=jobs.image_lock)
         with jobs.image_lock:
-            settings = Settings.model_validate(body.get('settings',{}))
             draft = None
             if settings.auto_color and body.get('job'):
                 meta = pipeline.preview_meta(store, body['preview'])
                 draft = color_draft(body['job'], pipeline.source_id(Path(meta['source'])))
-            return pipeline.render_preview(store, body['preview'], body['boxes'], settings, body.get('selected',0), draft)
+            targets = jobs.get(body['job']).get('border_targets') if settings.normalize_borders and body.get('job') else None
+            return pipeline.render_preview(store, body['preview'], body['boxes'], settings,
+                                           body.get('selected',0), draft, targets, peers)
 
     @app.post('/api/jobs/{identifier}/regenerate')
     def regenerate(identifier:str, body:dict):
