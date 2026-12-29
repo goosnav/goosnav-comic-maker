@@ -5,7 +5,22 @@ const state = {settings:{}, sources:[], selected:new Set(), paths:[], sourcePath
 const historyPage=document.body.dataset.page==='history';
 if(historyPage){document.title='Export history · Goosnav Comic Maker';document.querySelector('.import').hidden=true;$('history-title').hidden=false;$('export-heading').hidden=true;const link=$('history-link');link.textContent='Back to comics';link.href='/';link.removeAttribute('target');}
 const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,body,options={}){const response=await fetch(path,{...options,method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','X-Session':token},body:body===undefined?undefined:JSON.stringify(body)});let value;try{value=await response.json();}catch{throw Error('The app returned an unreadable response.');}if(!response.ok)throw Error(value.error||value.detail||'Request failed');return value;}
+async function api(path, body, options = {}) {
+  const response = await fetch(path, {
+    ...options, method:body === undefined ? 'GET' : 'POST',
+    headers:body === undefined ? {} : {'Content-Type':'application/json','X-Session':token},
+    body:body === undefined ? undefined : JSON.stringify(body)
+  });
+  let value;
+  try { value = await response.json(); }
+  catch { throw Error('The app returned an unreadable response.'); }
+  if (!response.ok) {
+    const error = Error(value.error || value.detail || 'Request failed');
+    error.status = response.status;
+    throw error;
+  }
+  return value;
+}
 function notice(message){$('notice').textContent=message;$('notice').hidden=!message;}
 function act(fn){return async event=>{try{await fn(event);}catch(error){notice(error.message);}};}
 
@@ -29,7 +44,15 @@ for (const button of folderButtons) {
     if (field === 'paths') state.sourcePath = '';
     updateFolderButtons();
   });
-  button.onclick = act(() => api('/api/open-folder', {path:folderPath(field), mode:button.dataset.folderMode}));
+  button.onclick = act(async () => {
+    try {
+      await api('/api/open-folder', {path:folderPath(field), mode:button.dataset.folderMode});
+    } catch (error) {
+      if (error.status === 404) throw Error('Reopen Comic Maker to load the folder shortcuts.');
+      throw error;
+    }
+    notice('');
+  });
 }
 // Keep the preview and export on the same sheet. Advance only after queuing.
 function newPaperSeed() { return crypto.getRandomValues(new Uint32Array(1))[0]; }
@@ -205,10 +228,20 @@ $('jobs').addEventListener('click',act(async event=>{const b=event.target.closes
   }
   if(b.dataset.jobEdit){const job=state.jobs.find(j=>j.id===b.dataset.jobEdit),item=job.items.find(i=>i.id===b.dataset.source);await editor.open({id:item.id,name:item.name,path:item.source},{...job.settings,canvas_width:2160,layout:item.layout||job.settings.layout},job,item);}await poll();}));
 let driveConnection, driveRequest=false, savedDriveLink='';
+function driveFolderUrl() {
+  let url;
+  try { url = new URL($('drive-link').value.trim()); }
+  catch { return null; }
+  if (url.origin !== 'https://drive.google.com' || url.username || url.password) return null;
+  const folder = /^\/drive\/(?:u\/\d+\/)?folders\/[\w-]+\/?$/.test(url.pathname);
+  const id = url.pathname === '/open' && /^[\w-]+$/.test(url.searchParams.get('id') || '');
+  return folder || id ? url.href : null;
+}
 function updateDriveControls(){
   const uploading=state.jobs.some(job=>['queued','running'].includes(job.drive_upload?.status));
   $('drive-connect').disabled=driveRequest||uploading;
   $('drive-connect').textContent=driveConnection?.connected?'Reconnect Google Drive':'Connect Google Drive';
+  $('open-drive-folder').disabled = !driveFolderUrl();
 }
 function showDriveStatus(message){
   $('drive-status').textContent=message;
@@ -224,6 +257,11 @@ $('drive-link').addEventListener('change',async()=>{
   try{await saveDriveLink();showDriveStatus('');}
   catch(error){showDriveStatus(error.message);}
 });
+$('drive-link').addEventListener('input', updateDriveControls);
+$('open-drive-folder').onclick = () => {
+  const url = driveFolderUrl();
+  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+};
 window.addEventListener('pagehide',()=>{saveDriveLink().catch(()=>{});});
 $('drive-connect').onclick=async()=>{
   driveRequest=true;

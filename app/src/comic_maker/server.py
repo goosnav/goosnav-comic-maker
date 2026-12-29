@@ -11,6 +11,8 @@ from html import escape
 from io import BytesIO
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from zipfile import ZipFile
 from fastapi import Body, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
@@ -25,6 +27,27 @@ from .settings import Store, Settings, atomic_json
 from .jobs import Jobs
 
 STATIC=Path(__file__).resolve().parents[2]/'static'
+
+
+class DeskFiles(StaticFiles):
+    """Serve the Comic Maker page and its scripts from this server's revision."""
+
+    def __init__(self, directory):
+        super().__init__(directory=directory)
+        types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}
+        self.bundle = {
+            path.name: (path.read_bytes(), types[path.suffix])
+            for path in directory.iterdir() if path.is_file() and path.suffix in types
+        }
+
+    async def get_response(self, path, scope):
+        if path in self.bundle and scope['method'] in ('GET', 'HEAD'):
+            data, content_type = self.bundle[path]
+            if scope['method'] == 'HEAD':
+                return Response(media_type=content_type, headers={'Content-Length': str(len(data))})
+            return Response(data, media_type=content_type)
+        return await super().get_response(path, scope)
+
 
 def dialog(kind):
     if kind not in ('folder','files','output'): raise ValueError('Unknown picker')
@@ -79,6 +102,8 @@ def paid_key(consent, supplied_key):
 
 def create_app(store=None,token=None, *, book_downloads=None):
     store=store or Store();token=token or secrets.token_urlsafe(32)
+    desk = DeskFiles(STATIC)
+    template = desk.bundle['index.html'][0].decode('utf-8')
     downloads = Path(book_downloads) if book_downloads is not None else Path.home()/'Downloads'
     web = coloring.ART_BOT/'web'
     has_editor = (web/'index.html').is_file()
@@ -128,7 +153,7 @@ def create_app(store=None,token=None, *, book_downloads=None):
     def index(request: Request):
         page = 'history' if request.url.path == '/history' else 'main'
         assets = escape(str(STATIC.parents[1]/'assets'), quote=True)
-        return (STATIC/'index.html').read_text().replace('__SESSION__',token).replace('__PAGE__',page).replace('__STOCK__',assets)
+        return template.replace('__SESSION__',token).replace('__PAGE__',page).replace('__STOCK__',assets)
 
     @app.get('/makers/book/', response_class=HTMLResponse)
     def book_maker():
@@ -167,7 +192,15 @@ def create_app(store=None,token=None, *, book_downloads=None):
         value = body.get('path')
         if not isinstance(value, str) or not value.strip() or '\0' in value:
             raise ValueError('Choose a file or folder first.')
-        path = Path(os.path.expanduser(value)).absolute()
+        if value.lower().startswith('file:'):
+            link = urlsplit(value)
+            if link.netloc.lower() not in ('', 'localhost'):
+                raise ValueError('Use a file link on this computer or paste the mounted folder path.')
+            path = Path(url2pathname(link.path))
+            if not path.is_absolute() or '\0' in str(path) or link.query or link.fragment:
+                raise ValueError('Paste the full file link or folder path.')
+        else:
+            path = Path(os.path.expanduser(value)).absolute()
         mode = body.get('mode')
         if mode == 'parent' or (mode == 'source' and path.is_file()):
             path = path.parent
@@ -484,5 +517,5 @@ def create_app(store=None,token=None, *, book_downloads=None):
 
         app.mount('/art-bot', StaticFiles(directory=web, html=True), name='art-bot')
     app.mount('/makers',StaticFiles(directory=STATIC.with_name('makers'), html=True),name='makers')
-    app.mount('/static',StaticFiles(directory=STATIC),name='static')
+    app.mount('/static', desk, name='static')
     return app

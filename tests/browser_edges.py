@@ -307,6 +307,24 @@ def filter_checks(page):
     expect(open_filters).to_be_enabled()
 
 
+def drive_folder_checks(page):
+    field = page.locator('#drive-link')
+    open_folder = page.get_by_role('button', name='Open Google Drive folder')
+    page.context.route('https://drive.google.com/**', lambda route: route.fulfill(body='Drive folder'))
+    for link in (
+        'https://drive.google.com/drive/u/1/folders/test-folder?resourcekey=0-test',
+        'https://drive.google.com/open?id=another-test-folder',
+    ):
+        field.fill(link)
+        with page.context.expect_page() as popup:
+            open_folder.click()
+        tab = popup.value
+        tab.wait_for_url(link)
+        tab.close()
+    field.fill('')
+    expect(open_folder).to_be_disabled()
+
+
 def color_edit_check(page, output):
     sample = Path(__file__).resolve().parents[1]/'vendor/art-bot/web/sample.png'
     if not sample.is_file():
@@ -525,6 +543,7 @@ def main():
                         editor_checks(page, f'http://127.0.0.1:{sock.getsockname()[1]}', source)
                         filter_checks(page)
                         if w == 1440:
+                            drive_folder_checks(page)
                             color_edit_check(page, work/'color-test')
                             maker_checks(page, work, source)
                         if w == 390:

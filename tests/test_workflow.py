@@ -489,15 +489,17 @@ def test_folder_shortcuts_resolve_the_current_local_path(tmp_path, monkeypatch):
         for body, folder in [
             ({'path': str(first)}, first),
             ({'path': str(current)}, current),
+            ({'path': current.as_uri()}, current),
             ({'path': str(caption), 'mode': 'parent'}, current),
+            ({'path': caption.as_uri(), 'mode': 'parent'}, current),
             ({'path': str(caption), 'mode': 'source'}, current),
         ]:
             response = client.post(url, headers=headers, json=body)
             assert response.json() == {'ok': True}
             assert opened[-1] == [str(folder)]
-        for path in ('', str(current/'missing'), str(caption)):
+        for path in ('', str(current/'missing'), str(caption), 'file://example.invalid/folder'):
             assert client.post(url, headers=headers, json={'path': path}).status_code == 400
-        assert len(opened) == 4
+        assert len(opened) == 6
 
         # Reselecting the first folder follows the picker without moving the
         # batch's default destination or changing its additive import list.
@@ -506,6 +508,31 @@ def test_folder_shortcuts_resolve_the_current_local_path(tmp_path, monkeypatch):
         reloaded = client.get('/api/state').json()
         assert reloaded['session']['paths'] == paths
         assert reloaded['session']['source_path'] == reloaded['default_output'] == str(first)
+
+
+def test_running_comic_maker_serves_the_page_and_scripts_it_started_with(tmp_path, monkeypatch):
+    static = tmp_path / 'static'
+    static.mkdir()
+    (tmp_path / 'makers').mkdir()
+    index = static / 'index.html'
+    script = static / 'app.js'
+    index.write_text('<h1>Original Comic Maker page</h1>')
+    script.write_text('const revision = "original";')
+    monkeypatch.setattr('comic_maker.server.STATIC', static)
+
+    with TestClient(create_app(Store(tmp_path / 'first'))) as client:
+        index.write_text('<h1>Updated Comic Maker page</h1>')
+        script.write_text('const revision = "updated";')
+        assert 'Original Comic Maker page' in client.get('/').text
+        assert 'Original Comic Maker page' in client.get('/history').text
+        asset = client.get('/static/app.js')
+        assert asset.text == 'const revision = "original";'
+        assert asset.headers['content-type'].startswith('text/javascript')
+        assert client.head('/static/app.js').headers['content-length'] == str(len(asset.content))
+
+    with TestClient(create_app(Store(tmp_path / 'second'))) as client:
+        assert 'Updated Comic Maker page' in client.get('/').text
+        assert client.get('/static/app.js').text == 'const revision = "updated";'
 
 
 def test_shared_square_preserves_page_geometry_and_reading_order(tmp_path):

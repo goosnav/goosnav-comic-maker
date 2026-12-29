@@ -91,7 +91,10 @@
 <div class="destination" id="drive-options">
   <label for="drive-link">Google Drive folder link</label>
   <input id="drive-link" type="url" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false">
-  <button type="button" id="drive-connect">Connect Google Drive</button>
+  <div class="folder-picker">
+    <button type="button" id="drive-connect">Connect Google Drive</button>
+    <button type="button" id="open-drive-folder" aria-label="Open Google Drive folder" title="Open Google Drive folder in a new tab" disabled></button>
+  </div>
   <p id="drive-status" class="hint" role="status" hidden></p>
 </div>
 <section class="batches" id="export-results" hidden><div class="section-heading" id="export-heading"><h2>Current exports</h2></div><div id="jobs"></div></section>
