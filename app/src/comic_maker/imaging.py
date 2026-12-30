@@ -114,12 +114,17 @@ def resize_piece(piece, size, stylized=False):
     return piece.resize(size, Image.Resampling.NEAREST if stylized else Image.Resampling.LANCZOS)
 
 def filter_steps(settings, before=False):
-    """Apply each effect once, either on the page or on stylized slides."""
+    """Split source effects from effects on each assembled sheet."""
     order = settings.filter_order
     if settings.auto_color:
         split = order.index('color')
         order = order[:split] if before else order[split + 1:]
-    elif before != settings.filter_all:
+    elif settings.filter_all:
+        # Keep the shared grid/screen ahead of the press. Once the paper
+        # starts, every following effect needs the final margins and gutters.
+        split = order.index('newsprint') if settings.newsprint else len(order)
+        order = order[:split] if before else order[split:]
+    elif before:
         return []
     enabled = {'pixel_grid': settings.pixel_grid, 'dither': settings.dither_active,
                'newsprint': settings.newsprint}
@@ -179,21 +184,32 @@ def _filter_at_size(image, steps, settings, grid_width):
     result = _filter(image, steps, settings, grid_width)
     return result if result.size == image.size else resize_piece(result, image.size, True)
 
-def before_color(clean, boxes, settings):
+def _page_filters(image, boxes, settings, steps):
     """One consistent grid across panels, with native coordinates for edits."""
-    widest = max((b['w'] if isinstance(b, dict) else b.w for b in boxes), default=clean.width)
+    if not steps:
+        return image
+    widest = max((b['w'] if isinstance(b, dict) else b.w for b in boxes), default=image.width)
     width = settings.panel_grid_width
     if width:
-        width = round(width * clean.width / widest)
-    return _filter_at_size(clean, filter_steps(settings, before=True), settings, width)
+        width = round(width * image.width / widest)
+    return _filter_at_size(image, steps, settings, width)
+
+def before_color(clean, boxes, settings):
+    return _page_filters(clean, boxes, settings, filter_steps(settings, before=True))
+
+def print_steps(settings):
+    return filter_steps(settings) if settings.filter_all and not settings.auto_color else []
+
+def finish_print(image, boxes, settings):
+    return _page_filters(image, boxes, settings, print_steps(settings))
 
 def _color_page(settings):
-    return settings.auto_color or not settings.pencil_to_ink or (settings.filter_all and settings.newsprint)
+    return settings.auto_color or not settings.pencil_to_ink
 
 def _canvas(settings, stylized):
     # Grid reduction normally precedes composition. Paper must span the entire
     # sheet, so anything placed below it also runs on the composed slide.
-    steps = filter_steps(settings) if stylized else []
+    steps = filter_steps(settings) if stylized else print_steps(settings)
     split = steps.index('newsprint') if 'newsprint' in steps else len(steps)
     early, late = steps[:split], steps[split:]
     # A partial screen contains gray pixels. Pasting those into a binary
@@ -201,7 +217,7 @@ def _canvas(settings, stylized):
     binary = early and not ('dither' in early and settings.dither_strength < 100)
     mode = 'RGB' if _color_page(settings) else '1' if binary else 'L'
     frame = Image.new(mode, (settings.canvas_width, settings.canvas_width * 5 // 4), 'white')
-    nearest = bool(early) or (stylized and 'pixel_grid' in filter_steps(settings, before=True))
+    nearest = bool(early) or ((stylized or bool(late)) and 'pixel_grid' in filter_steps(settings, before=True))
     return frame, early, late, nearest
 
 def _piece(image, steps, settings, width):

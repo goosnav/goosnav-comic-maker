@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from comic_maker import pipeline
+from comic_maker import imaging, pipeline
 from comic_maker.settings import Settings, Store
 
 
@@ -86,3 +86,51 @@ def test_print_effects_can_extend_from_stylized_slides_to_every_export(artwork):
     proof, _ = pipeline.filter_preview(store, meta['id'], meta['boxes'], everywhere, summary=True)
     with Image.open(summary) as image:
         assert proof.tobytes() == image.tobytes()
+
+
+@pytest.mark.parametrize('pencil', [False, True])
+def test_all_exports_prints_the_finished_sheets_once(artwork, pencil):
+    source, root, store = artwork
+    slides = Settings(pencil_to_ink=pencil, pixel_grid=False, newsprint=True,
+                      paper_seed=27, normalize_borders=True).model_copy(update={'canvas_width': 432})
+    all_outputs = slides.model_copy(update={'filter_all': True})
+    meta = pipeline.preview(source, slides, store)
+    boxes = meta['boxes']
+    assert len(boxes) == 2
+    targets = dict(count=2, panel=6, summary=3, print=.36)
+
+    # The existing slide-only press is the reference. Extending its scope
+    # must not change the size of the fibers or leave blank paper outside a crop.
+    reference = pipeline.process(source, root, slides, store, border_targets=targets)
+    result = pipeline.process(source, root, all_outputs, store, border_targets=targets)
+    target = Path(result['output'])
+    stylized = next(target.glob('stylized-carousel-*'))
+    assert result['stages']['stylized-carousel']['files'] == reference['stages']['stylized-carousel']['files']
+    preview = pipeline.render_preview(store, meta['id'], boxes, all_outputs, border_targets=targets)
+    folder = store.root/'previews'/preview['id']
+    for slot, name in [(1, 'regular'), (3, 'summary')]:
+        filename = f'image-{slot}.png'
+        proof, _ = pipeline.filter_preview(store, meta['id'], boxes, all_outputs, summary=slot == 3,
+                                           border_targets=targets)
+        with Image.open(stylized/filename) as slide, Image.open(folder/f'{name}.png') as shown:
+            np.testing.assert_array_equal(slide, proof)
+            np.testing.assert_array_equal(slide, shown)
+            assert np.asarray(slide)[:6].std() > 4
+            if slot == 3:
+                assert np.asarray(slide)[200:300, 214:218].std() > 4
+            with Image.open(target/'regular-carousel'/filename) as regular:
+                assert regular == slide
+
+    proof, _ = pipeline.filter_preview(store, meta['id'], boxes, all_outputs, page=True, border_targets=targets)
+    with Image.open(root/'all-full-size-pages/art.png') as full:
+        np.testing.assert_array_equal(full, proof)
+        assert np.asarray(full)[:10].std() > 4
+    # The crop needs its own impression, after the borders have been adjusted.
+    plain = all_outputs.model_copy(update={'newsprint': False})
+    pipeline.process(source, root, plain, store, border_targets=targets)
+    with Image.open(target/'print/comic.png') as crop:
+        expected = imaging.finish_print(crop, boxes, all_outputs)
+    pipeline.process(source, root, all_outputs, store, border_targets=targets)
+    with Image.open(target/'print/comic.png') as crop:
+        np.testing.assert_array_equal(crop, expected)
+    assert pipeline.process(source, root, all_outputs, store, border_targets=targets)['cached']

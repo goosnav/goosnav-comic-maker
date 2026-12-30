@@ -179,6 +179,26 @@ def filter_checks(page):
     }""")
     page.locator('#filter-target').select_option('all')
     expect(page.locator('#summary-grid')).to_be_hidden()
+    # Match finished color art with the same paper across the entire slide.
+    page.locator('#pixel-grid').uncheck()
+    page.locator('#newsprint').check()
+    page.locator('#filter-view').select_option('summary')
+    expect(preview).to_have_js_property('naturalWidth', 2160, timeout=20000)
+    assert preview.evaluate("""async el => {
+        await el.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(el, 0, 0);
+        const pixels = ctx.getImageData(0, 0, 250, 12).data;
+        return pixels.some((v, i) => i % 4 === 0 && v < 225);
+    }""")
+    page.locator('#pixel-grid').check()
+    for _ in range(3):
+        page.get_by_role('button', name='Move Newsprint up').click()
+    expect(page.locator('#summary-grid')).to_be_visible()
+    for _ in range(3):
+        page.get_by_role('button', name='Move Newsprint down').click()
+    expect(page.locator('#summary-grid')).to_be_hidden()
+    page.locator('#newsprint').uncheck()
     dither.check()
     expect(page.locator('#dither')).to_have_value('floyd')
     page.locator('#dither-strength').press('ArrowLeft')

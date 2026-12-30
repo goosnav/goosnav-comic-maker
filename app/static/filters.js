@@ -209,7 +209,9 @@ function setupFilters() {
     const ink = $('pencil-to-ink').checked;
     const color = $('auto-color').checked;
     const order = filters.order();
-    const onPage = step => color ? order.indexOf(step) < order.indexOf('color') : $('filter-target').value === 'all';
+    const onPage = step => color
+      ? order.indexOf(step) < order.indexOf('color')
+      : $('filter-target').value === 'all' && (!$('newsprint').checked || order.indexOf(step) < order.indexOf('newsprint'));
     const preGrid = onPage('pixel_grid');
     $('ink-hint').textContent = ink ? 'Turn off to keep the original colors and shading.'
       : color ? 'Art Bot will recolor the original artwork.' : 'Keeping the original colors and shading.';

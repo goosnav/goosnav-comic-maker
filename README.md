@@ -44,7 +44,7 @@ Open **Filters** beside Export. **Pencil to ink** starts on and runs first on ev
 
 For a finished comic, turn **Pencil to ink** off and leave **Auto color** off. This keeps the source colors and shading. Turn off **Red Sun** for smooth artwork. For a paper finish, enable **Newsprint** and adjust **Paper grain** and **Color bleed**. Set either to zero to remove it.
 
-With Auto color off, **Apply effects to** defaults to **Stylized panels and summaries**. Choose **All exports** to run the enabled effects once on the whole page before creating print files, crops and slides. Compare **Whole page**, **First panel** and **Summary** in the preview, then click **Save filters**.
+With Auto color off, **Apply effects to** defaults to **Stylized panels and summaries**. Choose **All exports** to include regular slides, full pages and print crops. Effects above Newsprint use the whole source page. Each export gets one Newsprint pass after cropping, border matching and layout, so the paper continues across margins and gutters. Effects below Newsprint run on that finished sheet. Compare **Whole page**, **First panel** and **Summary** in the preview, then click **Save filters**.
 
 ### Match borders across a batch
 

@@ -62,6 +62,28 @@ def test_dithering_is_independent_and_can_screen_the_paper():
     assert imaging.panel_canvas(page, first, True).tobytes() != imaging.panel_canvas(page, last, True).tobytes()
 
 
+def test_all_exports_keeps_source_grid_and_screens_the_finished_paper():
+    settings = Settings(filter_all=True, newsprint=True, dither='ordered', panel_grid_width=48,
+                        filter_order=['pixel_grid', 'color', 'newsprint', 'dither']).model_copy(
+                            update={'canvas_width': 160})
+    assert imaging.filter_steps(settings, before=True) == ['pixel_grid']
+    assert imaging.print_steps(settings) == ['newsprint', 'dither']
+    page = imaging.before_color(strip(), BOXES, settings)
+    assert page.mode == '1' and page.size == strip().size
+    no_screen = settings.model_copy(update={'dither_enabled': False})
+    for render in (lambda s: imaging.finish_print(page, BOXES, s),
+                   lambda s: imaging.panel_canvas(page, s),
+                   lambda s: imaging.summary_canvas(page, BOXES, s, True)[0]):
+        assert render(settings) == red_sun.screen(render(no_screen), 'ordered', 100)
+
+    # A saved scope must not change an explicit pre-Art Bot paper pass.
+    auto = settings.model_copy(update={'auto_color': True,
+                                       'filter_order': ['pixel_grid', 'newsprint', 'color', 'dither']})
+    assert imaging.filter_steps(auto, before=True) == ['pixel_grid', 'newsprint']
+    assert imaging.filter_steps(auto) == ['dither']
+    assert imaging.print_steps(auto) == []
+
+
 def test_large_prefilter_bounds_paper_memory_and_keeps_thin_ink(monkeypatch):
     page = Image.new('1', (3600, 120), 'white')
     ImageDraw.Draw(page).line((100, 10, 100, 100), fill='black')

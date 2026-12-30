@@ -272,7 +272,7 @@ def filter_preview(store, identifier, values, settings, summary=False, page=Fals
     with _preview_page(folder, meta, settings) as clean:
         image, status = coloring.proof(clean, meta['auto_boxes'], settings, folder)
         if page:
-            return imaging.thumbnail(image, 2160), status
+            return imaging.thumbnail(imaging.finish_print(image, boxes, settings), 2160), status
         frame = preview_frame(meta, values)
         plan = _frame_plan(clean, boxes, frame, settings, border_targets)
         if summary and (len(boxes) > 1 or 'stylized-summary' in export_phases(settings)):
@@ -286,7 +286,8 @@ def render_preview(store, identifier, values, settings, selected=0, draft=None, 
     boxes = detection.validate_boxes(values, meta['size'])
     selected = max(0, min(int(selected), len(boxes)-1))
     version = draft.version if draft else None
-    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__, version, border_targets, peers])[:24]
+    key = fingerprint([identifier, values, settings.model_dump(), selected, __version__, version,
+                       border_targets, peers, *imaging.print_steps(settings)])[:24]
     folder = store.root/'previews'/key
     status = 'saved' if version else 'off'
     if not (folder/'summary.png').exists() or (settings.auto_color and not version):
@@ -643,10 +644,15 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
         if settings.saturation != 100:
             effects['saturation'] = settings.saturation
     page_steps = imaging.filter_steps(settings, before=True) if not settings.auto_color else []
-    if page_steps:
+    finish = imaging.print_steps(settings)
+    if page_steps or finish:
+        # Distinguish the old baked-in paper from a final press pass, even
+        # when the same set of effects is enabled on a retried job.
         grid = settings.panel_grid_width if settings.pixel_grid else None
-        recipes = {phase: fingerprint([recipe, 'whole-page', page_steps, grid, effects])
+        recipes = {phase: fingerprint([recipe, 'whole-page', page_steps, grid, effects, *finish])
                    for phase, recipe in recipes.items()}
+        if 'pixel_grid' in finish:
+            recipes['regular-carousel'] = fingerprint([recipes['regular-carousel'], settings.summary_grid_width])
     elif effects:
         for phase in ('stylized-carousel', 'stylized-summary'):
             recipes[phase] = fingerprint([recipes[phase], effects])
@@ -661,6 +667,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
             if phase != 'full-page':
                 widths = plan['print'] if phase == 'comic-crop' else [plan['panel'], plan['summary']]
                 recipes[phase] = fingerprint([recipes[phase], 'book-borders-1', widths])
+    full_page = imaging.finish_print(clean, analysis.boxes, settings) if 'full-page' in recipes else clean
     carousel = stylized_folder(target, number, stamp)
     # Color-only edits keep the artwork-independent slides and copy from this run.
     def saved_slide(name):
@@ -726,17 +733,18 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
             if old.get('recipe') == recipe and old.get('files') and all((target/name).is_file() and digest(target/name) == value for name,value in old['files'].items()):
                 skipped += 1
                 if phase in PRINT_COLLECTIONS:
-                    result.update(collect_prints(export_root, target.name, check, phase, result, clean, settings, target))
+                    result.update(collect_prints(export_root, target.name, check, phase, result, full_page, settings, target))
                     checkpoint()
                 continue
             event({'full-page':'Exporting print page','comic-crop':'Exporting print crop','regular-carousel':'Making regular carousel','stylized-carousel':'Making stylized carousel','stylized-summary':'Making summary slide'}[phase])
             temporary = Path(tempfile.mkdtemp(prefix='.working-', dir=target))
             try:
                 if phase == 'full-page':
-                    _write_print(clean, temporary, 'full-page', settings.model_copy(update={'master_scale': print_scale(settings)}), dpi)
+                    _write_print(full_page, temporary, 'full-page', settings.model_copy(update={'master_scale': print_scale(settings)}), dpi)
                 elif phase == 'comic-crop':
                     bounds = imaging.crop_bounds(analysis.boxes, clean.size)
                     crop = borders.print_crop(clean, bounds, analysis.boxes, analysis.shared_frame, plan.get('print'), dpi, guide)
+                    crop = imaging.finish_print(crop, analysis.boxes, settings)
                     _write_print(crop, temporary, 'comic', settings, dpi)
                     del crop
                 else:
@@ -788,7 +796,7 @@ def process(source: Path, export_root: Path, settings: Settings, store: Store,
                         shutil.rmtree(backup)
                 result['stages'][phase] = {'status':'complete', 'recipe':recipe, 'files': {str((folder/name).relative_to(target)):digest(folder/name) for name in names}}
                 if phase in PRINT_COLLECTIONS:
-                    result.update(collect_prints(export_root, target.name, check, phase, result, clean, settings, target))
+                    result.update(collect_prints(export_root, target.name, check, phase, result, full_page, settings, target))
                 checkpoint()
             finally:
                 if temporary.exists():
